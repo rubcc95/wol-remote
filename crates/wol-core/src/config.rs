@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_WORKER_URL: &str = "https://wol.rubcc95.workers.dev";
+pub const DEFAULT_WEB_URL: &str = "https://rubcc95.github.io/wol-remote";
 pub const DEFAULT_SERVER_WG_IP: &str = "10.10.0.1";
 pub const DEFAULT_SSH_USER: &str = "hagans";
 
@@ -106,6 +107,83 @@ impl AppConfig {
             self.ssh_user
         )
     }
+
+    /// Prepara el entorno local de escritorio en un clic (sin terminal):
+    /// guarda la config base, escribe `wg0.conf` si hay datos de WireGuard,
+    /// y escribe la clave SSH + entrada en `~/.ssh/config` si hay claves SSH.
+    pub fn prepare_desktop_env(&self) -> Result<String> {
+        let cfg_path = Self::default_path();
+        self.save_to(&cfg_path)?;
+        let cfg_dir = cfg_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let mut acciones = vec![format!("Config: {}", cfg_path.display())];
+
+        if let Some(wg_conf) = self.render_wg_conf() {
+            let wg_path = cfg_dir.join("wg0.conf");
+            fs::write(&wg_path, wg_conf)
+                .with_context(|| format!("escribiendo {}", wg_path.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&wg_path, fs::Permissions::from_mode(0o600));
+            }
+            acciones.push(format!("WireGuard: {}", wg_path.display()));
+        }
+
+        if let Some(priv_key) = self.ssh_private_openssh.as_deref() {
+            let home = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(PathBuf::from);
+            if let Some(home_dir) = home {
+                let ssh_dir = home_dir.join(".ssh");
+                fs::create_dir_all(&ssh_dir)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
+                }
+                let key_path = ssh_dir.join("id_ed25519_vegadeo");
+                fs::write(&key_path, priv_key)
+                    .with_context(|| format!("escribiendo {}", key_path.display()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
+                }
+                if let Some(pub_key) = self.ssh_public_openssh.as_deref() {
+                    let pub_path = ssh_dir.join("id_ed25519_vegadeo.pub");
+                    let _ = fs::write(&pub_path, pub_key);
+                }
+                let ssh_cfg_path = ssh_dir.join("config");
+                let existing = fs::read_to_string(&ssh_cfg_path).unwrap_or_default();
+                if !existing.contains("Host pc-casa") {
+                    let mut next = existing;
+                    if !next.is_empty() && !next.ends_with('\n') {
+                        next.push('\n');
+                    }
+                    if !next.is_empty() {
+                        next.push('\n');
+                    }
+                    next.push_str(&self.render_ssh_config(&key_path.to_string_lossy()));
+                    fs::write(&ssh_cfg_path, next)?;
+                }
+                acciones.push(format!("SSH: {}", key_path.display()));
+            }
+        }
+
+        Ok(format!("Entorno preparado.\n{}", acciones.join("\n")))
+    }
+}
+
+/// Construye el par de enlaces de invitación: (deep_link_android, url_web_ios).
+pub fn build_invite_links(worker_url: &str, codigo: &str) -> (String, String) {
+    let base = worker_url.trim_end_matches('/');
+    let deep_link = format!("wolremote://vincular?url={base}&codigo={codigo}");
+    let web_url = format!("{DEFAULT_WEB_URL}/#invitar={codigo}");
+    (deep_link, web_url)
 }
 
 
@@ -132,12 +210,20 @@ pub fn parse_pairing_input(input: &str) -> (Option<String>, String) {
     }
     if let Some((base, frag)) = s.split_once('#') {
         if let Some(cod) = frag.strip_prefix("invitar=") {
-            let base_opt = if base.trim().is_empty() {
+            let base_opt = if base.trim().is_empty() || base.contains("github.io") {
                 None
             } else {
                 Some(base.trim_end_matches('/').to_string())
             };
             return (base_opt, percent_decode(cod));
+        }
+        if !frag.trim().is_empty() {
+            let base_opt = if base.trim().is_empty() || base.contains("github.io") {
+                None
+            } else {
+                Some(base.trim_end_matches('/').to_string())
+            };
+            return (base_opt, percent_decode(frag.trim()));
         }
     }
     (None, s.to_string())
@@ -189,8 +275,23 @@ mod tests {
         assert_eq!(url.as_deref(), Some("https://wol.rubcc95.workers.dev"));
         assert_eq!(cod, "xyz");
 
+        let (url_gh, cod_gh) = parse_pairing_input("https://rubcc95.github.io/wol-remote/#invitar=abc");
+        assert_eq!(url_gh, None);
+        assert_eq!(cod_gh, "abc");
+
+        let (url_gh2, cod_gh2) = parse_pairing_input("https://rubcc95.github.io/wol-remote/#raw123");
+        assert_eq!(url_gh2, None);
+        assert_eq!(cod_gh2, "raw123");
+
         let (url2, cod2) = parse_pairing_input("solo-codigo");
         assert_eq!(url2, None);
         assert_eq!(cod2, "solo-codigo");
+    }
+
+    #[test]
+    fn builds_dual_invite_links() {
+        let (deep, web) = build_invite_links("https://wol.rubcc95.workers.dev/", "tok99");
+        assert_eq!(deep, "wolremote://vincular?url=https://wol.rubcc95.workers.dev&codigo=tok99");
+        assert_eq!(web, "https://rubcc95.github.io/wol-remote/#invitar=tok99");
     }
 }

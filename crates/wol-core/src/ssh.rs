@@ -112,4 +112,43 @@ impl SshSession {
             _ => true,
         }
     }
+
+    /// Ejecuta un comando puntual por SSH (por ejemplo `shutdown -t 0`) y cierra el canal.
+    pub async fn exec_command(
+        host: &str,
+        port: u16,
+        user: &str,
+        private_openssh: &str,
+        command: &str,
+    ) -> Result<()> {
+        let config = Arc::new(client::Config::default());
+        let mut handle = client::connect(config, (host, port), ClientHandler)
+            .await
+            .with_context(|| format!("no se pudo conectar por SSH a {host}:{port}"))?;
+
+        let key = decode_secret_key(private_openssh, None)
+            .context("clave privada SSH Ed25519 no válida")?;
+        let auth = handle
+            .authenticate_publickey(
+                user,
+                PrivateKeyWithHashAlg::new(Arc::new(key), handle.best_supported_rsa_hash().await?.flatten()),
+            )
+            .await
+            .context("fallo en la autenticación SSH")?;
+        if !auth.success() {
+            bail!("el servidor SSH rechazó la clave pública para {user}");
+        }
+
+        let channel = handle
+            .channel_open_session()
+            .await
+            .context("no se pudo abrir el canal SSH")?;
+        channel
+            .exec(true, command)
+            .await
+            .with_context(|| format!("error ejecutando '{command}' por SSH"))?;
+        let _ = channel.eof().await;
+        let _ = channel.close().await;
+        Ok(())
+    }
 }

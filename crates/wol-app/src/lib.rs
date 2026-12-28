@@ -2,6 +2,8 @@
 //! - UI nativa con Rune (`--features rune-ui`, ver `src/ui.rs`).
 //! - Puente JNI hacia Android `VpnService` usando `boringtun` (`wol_core::TunnelSession`).
 
+pub mod qr;
+
 #[cfg(feature = "rune-ui")]
 pub mod ui;
 

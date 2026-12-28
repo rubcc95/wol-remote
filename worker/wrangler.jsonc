@@ -9,23 +9,5 @@
   "d1_databases": [
     // desplegar.sh pone aquí el identificador real
     { "binding": "DB", "database_name": "wol", "database_id": "9ccb5198-b9b2-4336-befe-64aafe27ab6a" }
-  ],
-  "assets": {
-    "directory": "public",
-    // "/encender" no es un archivo: se sirve index.html
-    "not_found_handling": "single-page-application",
-    "run_worker_first": [
-      "/seq",
-      "/wake",
-      "/estado",
-      "/invitar",
-      "/canjear",
-      "/ip",
-      "/pc/latido",
-      "/vincular/crear",
-      "/vincular/canjear",
-      "/vincular/pendientes",
-      "/vincular/confirmar"
-    ]
-  }
+  ]
 }

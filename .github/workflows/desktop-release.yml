@@ -1,0 +1,87 @@
+name: Desktop Releases (Linux & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - ".github/workflows/desktop-release.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build ${{ matrix.os_name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os_name: Linux
+            runner: ubuntu-latest
+            bin_src: target/release/wol-app
+            asset_name: vegadeo-remote-linux-x86_64
+          - os_name: Windows
+            runner: windows-latest
+            bin_src: target/release/wol-app.exe
+            asset_name: vegadeo-remote-windows-x86_64.exe
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libvulkan-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libfontconfig1-dev \
+            libfreetype-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and targets
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.os_name }}
+          cache-on-failure: true
+          cache-all-crates: true
+
+      - name: Build wol-app GUI (${{ matrix.os_name }})
+        run: cargo build -p wol-app --bin wol-app --release --features rune-ui,ssh
+
+      - name: Rename release binary
+        shell: bash
+        run: |
+          cp "${{ matrix.bin_src }}" "${{ matrix.asset_name }}"
+          ls -lh "${{ matrix.asset_name }}"
+
+      - name: Publish binary to GitHub Release (${{ matrix.os_name }})
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (Linux, Windows y Android)."
+          gh release upload latest "${{ matrix.asset_name }}" --clobber
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes
+            gh release upload "$TAG" "${{ matrix.asset_name }}" --clobber
+          fi

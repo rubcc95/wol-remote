@@ -1,22 +1,27 @@
 //! Interfaz gráfica nativa **Vegadeo Remote** con Rune (`anomalyco/rune`).
 //!
-//! Vistas:
-//! 1. Sin vincular: campo de código / deep link `wolremote://vincular?...` / clave maestra.
-//! 2. Panel principal: botón circular **Encender**, estado de escucha y PC servidor,
-//!    y botones solo para admin (**Vincular por SSH**, **Crear invitación**).
-//! 3. Terminal: emulador VT100 cuando el PC está online en modo servidor,
-//!    con barra de teclas rápidas para Android y botón **Abrir en terminal** en escritorio.
+//! - Linux y Windows: sin terminal. Botón de un clic **Preparar entorno**, botón **Encender**,
+//!   y (si eres admin) **Crear invitación** mostrando QR en pantalla + guardar QR en PNG +
+//!   ambos enlaces (deep link para Android y URL web para iOS/navegador).
+//! - Android: botón **Encender**, y (si eres admin) **Crear invitación** mostrando QR en pantalla
+//!   + ambos enlaces (deep link y URL web).
 
+use crate::qr;
 use rune::tok::{self, motion, type_};
-use rune::{App, AppSpec, Cx, El, TextEdit, col, el, row, text, text_input};
-use wol_core::config::parse_pairing_input;
-use wol_core::{AppConfig, SshKeypair, TerminalScreen, WgKeypair, WorkerClient};
+use rune::{col, el, row, text, text_input, App, AppSpec, Color, Cx, El, TextEdit};
+use wol_core::config::{build_invite_links, parse_pairing_input};
+use wol_core::{AppConfig, SshKeypair, WgKeypair, WorkerClient};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pantalla {
     Vincular,
     Panel,
-    Terminal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QrTarget {
+    WebUrl,
+    DeepLink,
 }
 
 pub struct State {
@@ -25,21 +30,19 @@ pub struct State {
     admin: bool,
     escuchando: bool,
     pc_online: bool,
+    tunnel_prepared: bool,
     mensaje: String,
-    resultado_titulo: String,
-    resultado_texto: String,
     input_codigo: TextEdit,
-    input_cmd: TextEdit,
-    terminal: TerminalScreen,
-    ctrl_activo: bool,
+    invite_deep_link: String,
+    invite_web_url: String,
+    qr_target: QrTarget,
+    qr_matrix: Vec<Vec<bool>>,
 }
 
 impl Default for State {
     fn default() -> Self {
         let cfg = AppConfig::load_from(&AppConfig::default_path()).unwrap_or_default();
         let vinculado = cfg.token.is_some();
-        let mut terminal = TerminalScreen::new(24, 80);
-        terminal.process(b"Vegadeo Remote - listo.\r\n");
         Self {
             cfg,
             pantalla: if vinculado {
@@ -50,13 +53,13 @@ impl Default for State {
             admin: false,
             escuchando: false,
             pc_online: false,
+            tunnel_prepared: false,
             mensaje: String::new(),
-            resultado_titulo: String::new(),
-            resultado_texto: String::new(),
             input_codigo: TextEdit::new(""),
-            input_cmd: TextEdit::new(""),
-            terminal,
-            ctrl_activo: false,
+            invite_deep_link: String::new(),
+            invite_web_url: String::new(),
+            qr_target: QrTarget::WebUrl,
+            qr_matrix: Vec::new(),
         }
     }
 }
@@ -72,10 +75,18 @@ impl State {
                 self.pc_online = e.pc_online;
                 self.admin = e.admin;
                 if e.pc_online {
-                    self.mensaje = "PC en línea (modo servidor).".to_string();
-                    self.pantalla = Pantalla::Terminal;
+                    self.mensaje = "PC en línea.".to_string();
+                    #[cfg(not(target_os = "android"))]
+                    if !self.tunnel_prepared {
+                        if let Ok(res) = self.cfg.prepare_desktop_env() {
+                            self.tunnel_prepared = true;
+                            self.mensaje = format!("PC en línea.\n{res}");
+                        }
+                    }
                 } else if e.recogida {
                     self.mensaje = "El PC está encendiendo.".to_string();
+                } else if self.escuchando {
+                    self.mensaje = "Listo para encender.".to_string();
                 }
             }
             Err(err) => {
@@ -98,10 +109,63 @@ impl State {
         }
     }
 
+    fn apagar(&mut self) {
+        #[cfg(feature = "ssh")]
+        if let Some(priv_key) = self.cfg.ssh_private_openssh.clone() {
+            let user = self.cfg.ssh_user.clone();
+            let host = wol_core::config::DEFAULT_SERVER_WG_IP.to_string();
+            let res = tokio::runtime::Runtime::new()
+                .map_err(anyhow::Error::from)
+                .and_then(|rt| {
+                    rt.block_on(wol_core::ssh::SshSession::exec_command(
+                        &host,
+                        22,
+                        &user,
+                        &priv_key,
+                        "shutdown -t 0",
+                    ))
+                });
+            match res {
+                Ok(()) => {
+                    self.mensaje = "Comando enviado por SSH: shutdown -t 0".to_string();
+                }
+                Err(err) => {
+                    self.mensaje = format!("Error apagando por SSH: {err}");
+                }
+            }
+            return;
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let target = format!("{}@{}", self.cfg.ssh_user, wol_core::config::DEFAULT_SERVER_WG_IP);
+            match std::process::Command::new("ssh")
+                .args([target.as_str(), "shutdown -t 0"])
+                .status()
+            {
+                Ok(st) if st.success() => {
+                    self.mensaje = "Comando enviado por SSH: shutdown -t 0".to_string();
+                }
+                Ok(st) => {
+                    self.mensaje = format!("ssh terminó con estado {st}");
+                }
+                Err(err) => {
+                    self.mensaje = format!("Error ejecutando ssh: {err}");
+                }
+            }
+            return;
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            self.mensaje = "Falta la clave SSH para apagar el PC.".to_string();
+        }
+    }
+
     fn vincular(&mut self) {
         let raw = self.input_codigo.text.trim().to_string();
         if raw.is_empty() {
-            self.mensaje = "Introduce un código, deep link o clave.".to_string();
+            self.mensaje = "Introduce un código, enlace o clave.".to_string();
             return;
         }
         let (url_opt, codigo) = parse_pairing_input(&raw);
@@ -109,7 +173,19 @@ impl State {
             self.cfg.worker_url = url;
         }
 
-        // Intento 1: canje como invitación de un solo uso de Vegadeo Remote (WG + SSH).
+        // Intento 1: canje como invitación web/móvil de un solo uso (/canjear).
+        if let Ok(client) = WorkerClient::new(&self.cfg.worker_url) {
+            if let Ok(clave) = client.canjear_invitacion(&codigo) {
+                self.cfg.token = Some(clave);
+                let _ = self.cfg.save_to(&AppConfig::default_path());
+                self.mensaje = "Dispositivo vinculado.".to_string();
+                self.pantalla = Pantalla::Panel;
+                self.actualizar_estado();
+                return;
+            }
+        }
+
+        // Intento 2: canje como invitación de un solo uso de Vegadeo Remote (WG + SSH).
         let wg = WgKeypair::generate();
         let ssh = match SshKeypair::generate(&format!("vegadeo-{}", self.cfg.device_name)) {
             Ok(k) => k,
@@ -119,9 +195,12 @@ impl State {
             }
         };
         if let Ok(client) = WorkerClient::new(&self.cfg.worker_url) {
-            if let Ok(resp) =
-                client.canjear_vincular(&codigo, &wg.public_b64, &ssh.public_openssh, &self.cfg.device_name)
-            {
+            if let Ok(resp) = client.canjear_vincular(
+                &codigo,
+                &wg.public_b64,
+                &ssh.public_openssh,
+                &self.cfg.device_name,
+            ) {
                 self.cfg.wg_private_b64 = Some(wg.private_b64);
                 self.cfg.wg_public_b64 = Some(wg.public_b64);
                 self.cfg.wg_ip = Some(resp.ip_wg.clone());
@@ -138,7 +217,7 @@ impl State {
             }
         }
 
-        // Intento 2: guardar directamente como clave maestra o token de dispositivo.
+        // Intento 3: guardar directamente como clave maestra o token de dispositivo.
         self.cfg.token = Some(codigo);
         let _ = self.cfg.save_to(&AppConfig::default_path());
         self.pantalla = Pantalla::Panel;
@@ -151,43 +230,64 @@ impl State {
         };
         match WorkerClient::new(&self.cfg.worker_url).and_then(|c| c.crear_invitacion(&token)) {
             Ok(codigo) => {
-                let base = self.cfg.worker_url.trim_end_matches('/');
-                self.resultado_titulo = "Enlace de un solo uso (solo encender):".to_string();
-                self.resultado_texto = format!("wolremote://vincular?url={base}&codigo={codigo}");
+                let (deep_link, web_url) = build_invite_links(&self.cfg.worker_url, &codigo);
+                self.invite_deep_link = deep_link;
+                self.invite_web_url = web_url;
+                self.qr_target = QrTarget::WebUrl;
+                self.regenerar_qr();
+                self.mensaje = "Invitación creada (un solo uso).".to_string();
             }
             Err(err) => self.mensaje = format!("Error invitando: {err}"),
         }
     }
 
-    fn crear_vincular_ssh(&mut self) {
-        let Some(token) = self.cfg.token.clone() else {
-            return;
+    fn alternar_qr(&mut self) {
+        self.qr_target = match self.qr_target {
+            QrTarget::WebUrl => QrTarget::DeepLink,
+            QrTarget::DeepLink => QrTarget::WebUrl,
         };
-        match WorkerClient::new(&self.cfg.worker_url).and_then(|c| c.crear_codigo_vincular(&token)) {
-            Ok(codigo) => {
-                let base = self.cfg.worker_url.trim_end_matches('/');
-                self.resultado_titulo = "Deep link / comando SSH+WG (un solo uso):".to_string();
-                self.resultado_texto = format!("curl -fsSL {base}/vincular.sh | bash -s -- {codigo}");
-            }
-            Err(err) => self.mensaje = format!("Error generando código SSH: {err}"),
+        self.regenerar_qr();
+    }
+
+    fn qr_payload(&self) -> &str {
+        match self.qr_target {
+            QrTarget::WebUrl => &self.invite_web_url,
+            QrTarget::DeepLink => &self.invite_deep_link,
         }
     }
 
-    fn enviar_comando(&mut self) {
-        let mut cmd = self.input_cmd.text.to_string();
-        if self.ctrl_activo && cmd.len() == 1 {
-            let ch = cmd.as_bytes()[0].to_ascii_lowercase();
-            if (b'a'..=b'z').contains(&ch) {
-                let ctrl = ch - b'a' + 1;
-                self.terminal.process(&[ctrl]);
-            }
-            self.ctrl_activo = false;
-            self.input_cmd = TextEdit::new("");
+    fn regenerar_qr(&mut self) {
+        let payload = self.qr_payload();
+        if payload.is_empty() {
+            self.qr_matrix.clear();
             return;
         }
-        cmd.push_str("\r\n");
-        self.terminal.process(cmd.as_bytes());
-        self.input_cmd = TextEdit::new("");
+        match qr::build_qr_matrix(payload) {
+            Ok(matrix) => self.qr_matrix = matrix,
+            Err(err) => {
+                self.qr_matrix.clear();
+                self.mensaje = format!("Error generando QR: {err}");
+            }
+        }
+    }
+
+    fn guardar_qr(&mut self) {
+        let payload = self.qr_payload().to_string();
+        if payload.is_empty() {
+            return;
+        }
+        let filename = match self.qr_target {
+            QrTarget::WebUrl => "vegadeo-invitacion-web.png",
+            QrTarget::DeepLink => "vegadeo-invitacion-deeplink.png",
+        };
+        match qr::save_qr_png(&payload, filename) {
+            Ok(path) => {
+                self.mensaje = format!("QR guardado en {}", path.display());
+            }
+            Err(err) => {
+                self.mensaje = format!("Error guardando QR: {err}");
+            }
+        }
     }
 }
 
@@ -202,6 +302,39 @@ fn boton_secundario(label: &'static str, dark: bool, on_click: fn(&mut State)) -
         .child(text(label).font(type_::BODY).color(t.text))
 }
 
+fn render_qr_widget(matrix: &[Vec<bool>]) -> El {
+    let n = matrix.len();
+    if n == 0 {
+        return el();
+    }
+    let module_px = (220.0 / n as f32).clamp(3.0, 6.0);
+    let black = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
+    let white = Color {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    };
+
+    let mut grid = col().padding(12.0).radius(12.0).fill(white);
+    for row_bits in matrix {
+        let mut r = row();
+        for &dark in row_bits {
+            r = r.child(
+                el().size(module_px, module_px)
+                    .fill(if dark { black } else { white }),
+            );
+        }
+        grid = grid.child(r);
+    }
+    grid
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
@@ -213,7 +346,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             let field = text_input(&s.input_codigo, type_::BODY)
                 .key("codigo")
                 .label("Código o clave")
-                .placeholder("Código, deep link o clave maestra", t.text_secondary)
+                .placeholder("Código, enlace o clave maestra", t.text_secondary)
                 .color(t.text)
                 .w_full()
                 .h(48.0)
@@ -241,108 +374,108 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(text(&s.mensaje).font(type_::BODY).color(t.text_secondary))
         }
         Pantalla::Panel => {
+            let red = Color {
+                r: 0.90,
+                g: 0.33,
+                b: 0.33,
+                a: 1.0,
+            };
+            let power_btn = if s.pc_online {
+                el().key("apagar")
+                    .size(170.0, 170.0)
+                    .radius(85.0)
+                    .center()
+                    .fill(t.card)
+                    .motion(motion::SNAPPY)
+                    .on_press(|st: &mut State| st.apagar())
+                    .child(text("Apagar").font(type_::TITLE).color(red))
+            } else {
+                el().key("encender")
+                    .size(170.0, 170.0)
+                    .radius(85.0)
+                    .center()
+                    .fill(t.card)
+                    .motion(motion::SNAPPY)
+                    .on_press(|st: &mut State| st.encender())
+                    .child(
+                        text("Encender")
+                            .font(type_::TITLE)
+                            .color(tok::accent(0, dark)),
+                    )
+            };
+
             let mut root = col()
                 .center()
-                .gap(16.0)
+                .gap(14.0)
                 .child(text("Vegadeo Remote").font(type_::TITLE).color(t.text))
-                .child(
-                    el()
-                        .key("encender")
-                        .size(180.0, 180.0)
-                        .radius(90.0)
-                        .center()
-                        .fill(t.card)
-                        .motion(motion::SNAPPY)
-                        .on_press(|st: &mut State| st.encender())
-                        .child(text("Encender").font(type_::TITLE).color(tok::accent(0, dark))),
-                )
+                .child(power_btn)
                 .child(text(&s.mensaje).font(type_::BODY).color(t.text))
                 .child(
-                    text(if s.escuchando {
+                    text(if s.pc_online {
+                        "PC en línea"
+                    } else if s.escuchando {
                         "Escuchando"
                     } else {
                         "Sin conexión"
                     })
                     .font(type_::BODY)
                     .color(t.text_secondary),
-                )
-                .child(boton_secundario("Actualizar estado", dark, |st| {
-                    st.actualizar_estado()
-                }));
+                );
+
+            let acciones = row().gap(10.0).child(boton_secundario(
+                "Actualizar estado",
+                dark,
+                |st| st.actualizar_estado(),
+            ));
+
+            root = root.child(acciones);
 
             if s.admin {
-                root = root.child(
-                    row()
-                        .gap(10.0)
-                        .child(boton_secundario("Vincular por SSH", dark, |st| {
-                            st.crear_vincular_ssh()
-                        }))
-                        .child(boton_secundario("Crear invitación", dark, |st| {
-                            st.crear_invitacion()
-                        })),
-                );
+                root = root.child(boton_secundario("Crear invitación", dark, |st| {
+                    st.crear_invitacion()
+                }));
             }
-            if !s.resultado_texto.is_empty() {
-                root = root
-                    .child(text(&s.resultado_titulo).font(type_::BODY).color(t.text_secondary))
-                    .child(text(&s.resultado_texto).font(type_::BODY).color(t.text));
+
+            if !s.invite_web_url.is_empty() {
+                let qr_label = match s.qr_target {
+                    QrTarget::WebUrl => "QR: URL Web (iOS / navegador)",
+                    QrTarget::DeepLink => "QR: Deep link (Android)",
+                };
+                let inv = col()
+                    .center()
+                    .gap(10.0)
+                    .padding(14.0)
+                    .radius(12.0)
+                    .fill(t.card)
+                    .child(text(qr_label).font(type_::BODY).color(t.text_secondary))
+                    .child(render_qr_widget(&s.qr_matrix))
+                    .child(
+                        row()
+                            .gap(10.0)
+                            .child(boton_secundario("Cambiar QR", dark, |st| st.alternar_qr()))
+                            .child(boton_secundario("Guardar QR (PNG)", dark, |st| {
+                                st.guardar_qr()
+                            })),
+                    )
+                    .child(
+                        text("Deep link (Android):")
+                            .font(type_::BODY)
+                            .color(t.text_secondary),
+                    )
+                    .child(
+                        text(&s.invite_deep_link)
+                            .font(type_::BODY)
+                            .color(t.text),
+                    )
+                    .child(
+                        text("URL web (iOS / navegador):")
+                            .font(type_::BODY)
+                            .color(t.text_secondary),
+                    )
+                    .child(text(&s.invite_web_url).font(type_::BODY).color(t.text));
+                root = root.child(inv);
             }
             root
-        }
-        Pantalla::Terminal => {
-            let mut screen_col = col().w_full().gap(2.0).padding(10.0).radius(10.0).fill(t.card);
-            for line in s.terminal.lines().into_iter().take(20) {
-                screen_col = screen_col.child(text(line).font(type_::BODY).color(t.text));
-            }
-            let cmd_field = text_input(&s.input_cmd, type_::BODY)
-                .key("cmd")
-                .label("Comando")
-                .placeholder("Escribe un comando…", t.text_secondary)
-                .color(t.text)
-                .w_full()
-                .h(44.0)
-                .padding(10.0)
-                .radius(8.0)
-                .fill(t.card)
-                .on_edit(|st: &mut State| &mut st.input_cmd);
-
-            let barra_movil = row()
-                .gap(8.0)
-                .child(boton_secundario("Ctrl", dark, |st| {
-                    st.ctrl_activo = !st.ctrl_activo
-                }))
-                .child(boton_secundario("Esc", dark, |st| {
-                    st.terminal.process(b"\x1b")
-                }))
-                .child(boton_secundario("Tab", dark, |st| {
-                    st.terminal.process(b"\t")
-                }))
-                .child(boton_secundario("↑", dark, |st| {
-                    st.terminal.process(b"\x1b[A")
-                }))
-                .child(boton_secundario("↓", dark, |st| {
-                    st.terminal.process(b"\x1b[B")
-                }));
-
-            col()
-                .w_full()
-                .gap(10.0)
-                .child(
-                    row()
-                        .gap(10.0)
-                        .child(text("PC en línea — Terminal").font(type_::TITLE).color(t.text))
-                        .child(boton_secundario("Panel", dark, |st| {
-                            st.pantalla = Pantalla::Panel
-                        })),
-                )
-                .child(screen_col)
-                .child(barra_movil)
-                .child(
-                    row()
-                        .gap(8.0)
-                        .child(cmd_field)
-                        .child(boton_secundario("Enviar", dark, |st| st.enviar_comando())),
-                )
         }
     };
 
@@ -360,7 +493,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 pub fn start() {
     App::new(AppSpec::new(
         "Vegadeo Remote",
-        (360.0, 800.0),
+        (420.0, 820.0),
         State::default,
         view,
     ))

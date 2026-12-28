@@ -15,10 +15,13 @@ path = "src/main.rs"
 [features]
 default = []
 rune-ui = ["dep:rune"]
-ssh = ["wol-core/ssh"]
+ssh = ["wol-core/ssh", "dep:tokio"]
 
 [dependencies]
 anyhow = "1.0"
+png = "0.17"
+qrcode = { version = "0.14", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
 wol-core = { path = "../wol-core" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "d04aa428d1ea", optional = true }
 

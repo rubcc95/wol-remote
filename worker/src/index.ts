@@ -32,8 +32,18 @@ const USUARIO_SSH = "hagans";
 
 const segundosDesde = (ms: number) => Math.max(0, Math.round((Date.now() - ms) / 1000));
 
+const CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Max-Age": "86400",
+};
+
 const responder = (datos: unknown, status = 200) =>
-  Response.json(datos, { status, headers: { "Cache-Control": "no-store" } });
+  Response.json(datos, {
+    status,
+    headers: { "Cache-Control": "no-store", ...CORS_HEADERS },
+  });
 
 const huella = (texto: string) =>
   crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto));
@@ -307,6 +317,9 @@ async function confirmarVincular(request: Request, env: Env): Promise<Response> 
 
 export default {
   async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
     const { pathname } = new URL(request.url);
     if (pathname === "/seq") {
       if (request.method !== "GET") return responder({ error: "método no permitido" }, 405);

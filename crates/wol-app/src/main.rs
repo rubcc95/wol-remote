@@ -7,6 +7,11 @@ use wol_core::{AppConfig, SshKeypair, TunnelSession, WgKeypair, WorkerClient};
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
+    #[cfg(feature = "rune-ui")]
+    if args.is_empty() {
+        wol_app::ui::start();
+        return Ok(());
+    }
     let cmd = args.first().map(String::as_str).unwrap_or("ayuda");
     let cfg_path = AppConfig::default_path();
     let mut cfg = AppConfig::load_from(&cfg_path)?;
