@@ -11,6 +11,9 @@ const WORKER_URL = (params.get("worker") || DEFAULT_WORKER_URL).replace(/\/+$/, 
 
 let enviadaEn = null;
 let temporizador;
+let qrMostrandoWeb = true;
+let ultimoDeepLink = "";
+let ultimaWebUrl = "";
 
 function hace(s) {
   if (s < 60) return `${s} s`;
@@ -113,12 +116,38 @@ async function accionPrincipal() {
   actualizar();
 }
 
-function mostrarEnlaces(deepLink, webUrl) {
+function pintarQr() {
+  const target = qrMostrandoWeb ? ultimaWebUrl : ultimoDeepLink;
+  if (!target || typeof qrcode !== "function") return;
+  try {
+    const qr = qrcode(0, "M");
+    qr.addData(target);
+    qr.make();
+    $("qr-wrap").innerHTML = qr.createSvgTag({
+      cellSize: 4,
+      margin: 8,
+      scalable: true,
+      alt: { text: qrMostrandoWeb ? "QR URL web" : "QR deep link Android" },
+    });
+  } catch {
+    $("qr-wrap").textContent = "No se pudo generar el QR.";
+  }
+  $("btn-qr-web").classList.toggle("activo", qrMostrandoWeb);
+  $("btn-qr-web").classList.toggle("inactivo", !qrMostrandoWeb);
+  $("btn-qr-deep").classList.toggle("activo", !qrMostrandoWeb);
+  $("btn-qr-deep").classList.toggle("inactivo", qrMostrandoWeb);
+}
+
+function mostrarEnlaces(deepLink, webUrl, mostrarWeb = true) {
+  ultimoDeepLink = deepLink;
+  ultimaWebUrl = webUrl;
+  qrMostrandoWeb = mostrarWeb;
   $("resultado").hidden = false;
   $("resultado-deeplink").value = deepLink;
   $("resultado-web").value = webUrl;
   $("btn-copiar-deeplink").textContent = "Copiar deep link";
   $("btn-copiar-web").textContent = "Copiar URL web";
+  pintarQr();
 }
 
 async function crearInvitacion() {
@@ -127,7 +156,7 @@ async function crearInvitacion() {
     const { codigo } = await pedir("/invitar", "POST");
     const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(codigo)}`;
     const webUrl = `${DEFAULT_WEB_URL}/#invitar=${encodeURIComponent(codigo)}`;
-    mostrarEnlaces(deepLink, webUrl);
+    mostrarEnlaces(deepLink, webUrl, true);
   } catch (e) {
     if (e.message !== "clave") $("mensaje").textContent = "No se ha podido crear la invitación.";
   } finally {
@@ -140,7 +169,7 @@ function mostrarAccesoAdmin() {
   if (!token) return;
   const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(token)}&admin=1`;
   const webUrl = `${DEFAULT_WEB_URL}/#${encodeURIComponent(token)}`;
-  mostrarEnlaces(deepLink, webUrl);
+  mostrarEnlaces(deepLink, webUrl, false);
   $("mensaje").textContent = "Enlace con acceso de administrador: no lo compartas con terceros.";
 }
 
@@ -235,6 +264,14 @@ async function entrar() {
 $("encender").addEventListener("click", accionPrincipal);
 $("btn-invitar").addEventListener("click", crearInvitacion);
 $("btn-admin-acceso").addEventListener("click", mostrarAccesoAdmin);
+$("btn-qr-web").addEventListener("click", () => {
+  qrMostrandoWeb = true;
+  pintarQr();
+});
+$("btn-qr-deep").addEventListener("click", () => {
+  qrMostrandoWeb = false;
+  pintarQr();
+});
 $("btn-copiar-deeplink").addEventListener("click", () =>
   copiarCampo("resultado-deeplink", "btn-copiar-deeplink", "Copiar deep link"),
 );

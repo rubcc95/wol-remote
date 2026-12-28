@@ -100,6 +100,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   font: 12px/1.4 ui-monospace, monospace;
   resize: none;
 }
+#qr-wrap {
+  width: min(220px, 100%);
+  margin: 0 auto;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+}
+#qr-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.qr-toggle {
+  justify-content: center;
+}
+.qr-toggle button {
+  flex: 1;
+}
+.qr-toggle button.activo {
+  border-color: var(--acento);
+}
+.qr-toggle button.inactivo {
+  opacity: 0.55;
+}
 .fila-btn { display: flex; gap: 8px; flex-wrap: wrap; }
 form { display: grid; gap: 12px; text-align: left; }
 form p { margin: 0 0 8px; }

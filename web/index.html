@@ -8,6 +8,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icono-192.png" />
     <link rel="stylesheet" href="./estilo.css" />
+    <script src="./qr.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
   <body>
@@ -29,6 +30,11 @@
         </div>
 
         <section id="resultado" hidden>
+          <div id="qr-wrap" aria-label="Código QR"></div>
+          <div class="fila-btn qr-toggle">
+            <button id="btn-qr-web" class="secundario" type="button">QR Web</button>
+            <button id="btn-qr-deep" class="secundario" type="button">QR Android</button>
+          </div>
           <label for="resultado-deeplink">Deep link (Android)</label>
           <textarea id="resultado-deeplink" readonly rows="2"></textarea>
           <div class="fila-btn">
