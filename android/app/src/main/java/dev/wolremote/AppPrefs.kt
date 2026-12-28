@@ -87,6 +87,36 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SSH_BOUND, false)
         set(value) = prefs.edit().putBoolean(KEY_SSH_BOUND, value).apply()
 
+    var wgPrivateKey: String?
+        get() = prefs.getString(KEY_WG_PRIVATE_KEY, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_WG_PRIVATE_KEY).apply()
+            } else {
+                prefs.edit().putString(KEY_WG_PRIVATE_KEY, value.trim()).apply()
+            }
+        }
+
+    var wgPublicKey: String?
+        get() = prefs.getString(KEY_WG_PUBLIC_KEY, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_WG_PUBLIC_KEY).apply()
+            } else {
+                prefs.edit().putString(KEY_WG_PUBLIC_KEY, value.trim()).apply()
+            }
+        }
+
+    var wgIp: String?
+        get() = prefs.getString(KEY_WG_IP, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove(KEY_WG_IP).apply()
+            } else {
+                prefs.edit().putString(KEY_WG_IP, value.trim()).apply()
+            }
+        }
+
     fun isLoggedIn(): Boolean = token != null
 
     fun clearAuth() {
@@ -114,5 +144,8 @@ class AppPrefs(context: Context) {
         private const val KEY_SSH_PRIVATE_KEY = "ssh_private_key"
         private const val KEY_SSH_PUBLIC_KEY = "ssh_public_key"
         private const val KEY_SSH_BOUND = "ssh_bound"
+        private const val KEY_WG_PRIVATE_KEY = "wg_private_key"
+        private const val KEY_WG_PUBLIC_KEY = "wg_public_key"
+        private const val KEY_WG_IP = "wg_ip"
     }
 }

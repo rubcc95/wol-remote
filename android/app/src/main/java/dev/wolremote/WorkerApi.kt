@@ -86,12 +86,50 @@ object WorkerApi {
         }
     }
 
-    fun vincularSsh(workerUrl: String, token: String, sshPublicKey: String, nombre: String) {
+    data class VincularResult(
+        val ipWg: String,
+        val serverWgPub: String?,
+        val endpointIp: String?,
+        val endpointPort: Int,
+        val usuario: String,
+    )
+
+    fun crearCodigoVincular(workerUrl: String, token: String): String {
+        val body = request(workerUrl, "/vincular/crear", "POST", token, null)
+        val json = JSONObject(body)
+        val codigo = json.optString("codigo").trim()
+        if (codigo.isEmpty()) {
+            throw IOException("Respuesta del Worker sin campo 'codigo'")
+        }
+        return codigo
+    }
+
+    fun canjearVincular(
+        workerUrl: String,
+        codigo: String,
+        wgPublicKey: String,
+        sshPublicKey: String,
+        nombre: String,
+    ): VincularResult {
         val payload = JSONObject()
+            .put("codigo", codigo.trim())
+            .put("wg_pub", wgPublicKey.trim())
             .put("ssh_pub", sshPublicKey.trim())
             .put("nombre", nombre.trim().ifEmpty { "android" })
             .toString()
-        request(workerUrl, "/ssh/vincular", "POST", token, payload)
+        val body = request(workerUrl, "/vincular/canjear", "POST", null, payload)
+        val json = JSONObject(body)
+        val ipWg = json.optString("ip_wg").trim()
+        if (ipWg.isEmpty()) {
+            throw IOException("Respuesta de /vincular/canjear sin campo 'ip_wg'")
+        }
+        return VincularResult(
+            ipWg = ipWg,
+            serverWgPub = if (json.isNull("server_wg_pub")) null else json.optString("server_wg_pub").takeIf { it.isNotBlank() },
+            endpointIp = if (json.isNull("endpoint_ip")) null else json.optString("endpoint_ip").takeIf { it.isNotBlank() },
+            endpointPort = json.optInt("endpoint_port", 51820),
+            usuario = json.optString("usuario", AppPrefs.DEFAULT_SSH_USER).ifBlank { AppPrefs.DEFAULT_SSH_USER },
+        )
     }
 
     private fun request(

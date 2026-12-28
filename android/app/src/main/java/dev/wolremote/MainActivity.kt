@@ -74,19 +74,8 @@ class MainActivity : Activity() {
     private lateinit var btnCopyDeep: Button
     private lateinit var btnShareDeep: Button
 
-    // Views — terminal SSH y config
-    private lateinit var btnToggleSshConfig: Button
-    private lateinit var layoutSshConfig: LinearLayout
-    private lateinit var etSshHost: EditText
-    private lateinit var etSshPort: EditText
-    private lateinit var etSshUser: EditText
-    private lateinit var etSshPrivateKey: EditText
-    private lateinit var etSshPublicKey: EditText
+    // Views — terminal SSH (configuración automática)
     private lateinit var tvSshBindStatus: TextView
-    private lateinit var btnGenKey: Button
-    private lateinit var btnCopyPubKey: Button
-    private lateinit var btnSaveSsh: Button
-    private lateinit var btnBindSsh: Button
     private lateinit var btnQuickShutdown: Button
     private lateinit var btnQuickUptime: Button
     private lateinit var btnQuickDf: Button
@@ -103,6 +92,8 @@ class MainActivity : Activity() {
     private var inviteDeepLink: String = ""
     private var qrShowingWeb: Boolean = true
     private var isResumed: Boolean = false
+    @Volatile
+    private var sshAutoInProgress: Boolean = false
     private val pollRunnable = Runnable { refreshStatus() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -177,18 +168,7 @@ class MainActivity : Activity() {
         btnCopyDeep = findViewById(R.id.btnCopyDeep)
         btnShareDeep = findViewById(R.id.btnShareDeep)
 
-        btnToggleSshConfig = findViewById(R.id.btnToggleSshConfig)
-        layoutSshConfig = findViewById(R.id.layoutSshConfig)
-        etSshHost = findViewById(R.id.etSshHost)
-        etSshPort = findViewById(R.id.etSshPort)
-        etSshUser = findViewById(R.id.etSshUser)
-        etSshPrivateKey = findViewById(R.id.etSshPrivateKey)
-        etSshPublicKey = findViewById(R.id.etSshPublicKey)
         tvSshBindStatus = findViewById(R.id.tvSshBindStatus)
-        btnGenKey = findViewById(R.id.btnGenKey)
-        btnCopyPubKey = findViewById(R.id.btnCopyPubKey)
-        btnSaveSsh = findViewById(R.id.btnSaveSsh)
-        btnBindSsh = findViewById(R.id.btnBindSsh)
         btnQuickShutdown = findViewById(R.id.btnQuickShutdown)
         btnQuickUptime = findViewById(R.id.btnQuickUptime)
         btnQuickDf = findViewById(R.id.btnQuickDf)
@@ -231,22 +211,6 @@ class MainActivity : Activity() {
         btnCopyDeep.setOnClickListener { copyToClipboard("Deep link Android", inviteDeepLink) }
         btnShareDeep.setOnClickListener { shareText("Invitación Vegadeo Remote (Android)", inviteDeepLink) }
 
-        btnToggleSshConfig.setOnClickListener {
-            layoutSshConfig.visibility =
-                if (layoutSshConfig.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        btnGenKey.setOnClickListener { generateSshKey() }
-        btnCopyPubKey.setOnClickListener {
-            val pub = etSshPublicKey.text.toString().trim()
-            if (pub.isEmpty()) {
-                toast("No hay clave pública todavía")
-            } else {
-                copyToClipboard("Clave pública SSH", pub)
-            }
-        }
-        btnSaveSsh.setOnClickListener { saveSshFields(showToast = true) }
-        btnBindSsh.setOnClickListener { bindSshKeyOnWorker() }
-
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }
         btnQuickDf.setOnClickListener { runSshCommand("df -h") }
@@ -278,20 +242,16 @@ class MainActivity : Activity() {
 
     private fun loadPrefsIntoFields() {
         etWorkerUrl.setText(prefs.workerUrl)
-        etSshHost.setText(prefs.sshHost)
-        etSshPort.setText(prefs.sshPort.toString())
-        etSshUser.setText(prefs.sshUser)
-        etSshPrivateKey.setText(prefs.sshPrivateKey.orEmpty())
-        etSshPublicKey.setText(prefs.sshPublicKey.orEmpty())
         updateSshBindStatusLabel()
     }
 
     private fun updateSshBindStatusLabel() {
-        val hasPriv = !prefs.sshPrivateKey.isNullOrBlank()
         tvSshBindStatus.text = when {
-            prefs.sshBound -> "SSH vinculado con el Worker · clave local lista"
-            hasPriv -> "Clave SSH guardada localmente (${prefs.sshUser}@${prefs.sshHost}:${prefs.sshPort})"
-            else -> "Sin clave SSH configurada"
+            sshAutoInProgress -> "Preparando SSH…"
+            prefs.sshBound && !prefs.sshPrivateKey.isNullOrBlank() ->
+                "SSH listo · ${prefs.wgIp ?: prefs.sshHost}"
+            prefs.admin -> "Pendiente de vincular…"
+            else -> "Solo admin"
         }
     }
 
@@ -412,6 +372,12 @@ class MainActivity : Activity() {
                     renderPcStatus(estado.pcOnline, estado.pcVisto)
                     btnShutdown.visibility = if (estado.pcOnline) View.VISIBLE else View.GONE
 
+                    if (estado.admin && !prefs.sshBound) {
+                        ensureSshConfiguredAuto()
+                    } else {
+                        updateSshBindStatusLabel()
+                    }
+
                     val sentAt = wakeSentAtMs
                     if (estado.pcOnline && sentAt != null) {
                         wakeSentAtMs = null
@@ -516,7 +482,7 @@ class MainActivity : Activity() {
         tvWebUrl.text = inviteWebUrl
         tvDeepLink.text = inviteDeepLink
         layoutInviteResult.visibility = View.VISIBLE
-        qrShowingWeb = true
+        qrShowingWeb = false
         renderQr()
         toast("QR y enlaces de administrador listos (no los compartas)")
     }
@@ -570,10 +536,9 @@ class MainActivity : Activity() {
     }
 
     private fun confirmShutdown() {
-        saveSshFields(showToast = false)
-        if (prefs.sshPrivateKey.isNullOrBlank()) {
-            layoutSshConfig.visibility = View.VISIBLE
-            toast("Configura o genera una clave SSH primero")
+        if (prefs.sshPrivateKey.isNullOrBlank() || !prefs.sshBound) {
+            ensureSshConfiguredAuto()
+            toast("Preparando acceso SSH automáticamente…")
             return
         }
         AlertDialog.Builder(this)
@@ -584,77 +549,76 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun saveSshFields(showToast: Boolean) {
-        prefs.sshHost = etSshHost.text.toString()
-        prefs.sshPort = etSshPort.text.toString().toIntOrNull() ?: AppPrefs.DEFAULT_SSH_PORT
-        prefs.sshUser = etSshUser.text.toString()
-        prefs.sshPrivateKey = etSshPrivateKey.text.toString()
-        prefs.sshPublicKey = etSshPublicKey.text.toString()
-        updateSshBindStatusLabel()
-        if (showToast) toast("Configuración SSH guardada")
-    }
-
-    private fun generateSshKey() {
-        btnGenKey.isEnabled = false
-        val comment = "vegadeo-${Build.MODEL ?: "android"}".replace(Regex("[^a-zA-Z0-9._-]"), "-")
-
-        executor.execute {
-            try {
-                val kp = SshClient.generateKeypair(comment)
-                runOnUi {
-                    btnGenKey.isEnabled = true
-                    etSshPrivateKey.setText(kp.privateKeyOpenSsh)
-                    etSshPublicKey.setText(kp.publicKeyOpenSsh)
-                    prefs.sshBound = false
-                    saveSshFields(showToast = false)
-                    toast("Clave ${kp.algorithm} generada y guardada")
-                }
-            } catch (e: Exception) {
-                runOnUi {
-                    btnGenKey.isEnabled = true
-                    toast("Error generando clave: ${e.message ?: "error"}")
-                }
-            }
-        }
-    }
-
-    private fun bindSshKeyOnWorker() {
-        saveSshFields(showToast = false)
+    /**
+     * Genera claves SSH + WireGuard automáticamente y las registra en el Worker
+     * mediante /vincular/crear -> /vincular/canjear cuando el usuario es admin.
+     */
+    private fun ensureSshConfiguredAuto() {
+        if (sshAutoInProgress || prefs.sshBound || !prefs.admin) return
         val token = prefs.token ?: return
-        val pub = prefs.sshPublicKey
-        if (pub.isNullOrBlank()) {
-            toast("Genera o pega una clave pública SSH primero")
-            return
-        }
         val workerUrl = prefs.workerUrl
-        val deviceName = (Build.MODEL ?: "android").replace(Regex("[^a-zA-Z0-9._-]"), "-").take(32)
-        btnBindSsh.isEnabled = false
+        val deviceName = (Build.MODEL ?: "android")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "-")
+            .take(32)
+            .ifBlank { "android" }
+
+        sshAutoInProgress = true
+        updateSshBindStatusLabel()
 
         executor.execute {
             try {
-                WorkerApi.vincularSsh(workerUrl, token, pub, deviceName)
+                var sshPriv = prefs.sshPrivateKey
+                var sshPub = prefs.sshPublicKey
+                if (sshPriv.isNullOrBlank() || sshPub.isNullOrBlank()) {
+                    val kp = SshClient.generateKeypair("vegadeo-$deviceName")
+                    sshPriv = kp.privateKeyOpenSsh
+                    sshPub = kp.publicKeyOpenSsh
+                    prefs.sshPrivateKey = sshPriv
+                    prefs.sshPublicKey = sshPub
+                }
+
+                var wgPriv = prefs.wgPrivateKey
+                var wgPub = prefs.wgPublicKey
+                if (wgPriv.isNullOrBlank() || wgPub.isNullOrBlank()) {
+                    val wg = WgKeypair.generate()
+                    wgPriv = wg.privateKeyBase64
+                    wgPub = wg.publicKeyBase64
+                    prefs.wgPrivateKey = wgPriv
+                    prefs.wgPublicKey = wgPub
+                }
+
+                val codigo = WorkerApi.crearCodigoVincular(workerUrl, token)
+                val res = WorkerApi.canjearVincular(
+                    workerUrl = workerUrl,
+                    codigo = codigo,
+                    wgPublicKey = wgPub,
+                    sshPublicKey = sshPub,
+                    nombre = deviceName,
+                )
+
                 runOnUi {
-                    btnBindSsh.isEnabled = true
+                    prefs.wgIp = res.ipWg
+                    prefs.sshUser = res.usuario
                     prefs.sshBound = true
+                    sshAutoInProgress = false
                     updateSshBindStatusLabel()
-                    toast("Clave SSH vinculada en el Worker")
+                    appendTerminal("[auto] SSH y WireGuard vinculados (${res.ipWg}, usuario ${res.usuario}).\n")
                 }
             } catch (e: Exception) {
                 runOnUi {
-                    btnBindSsh.isEnabled = true
-                    tvSshBindStatus.text = "No se pudo vincular en el Worker: ${e.message ?: "error"}"
-                    toast("Error al vincular SSH")
+                    sshAutoInProgress = false
+                    tvSshBindStatus.text = "Error vinculando SSH"
+                    appendTerminal("[auto error] ${e.message ?: e.javaClass.simpleName}\n")
                 }
             }
         }
     }
 
     private fun runSshCommand(command: String) {
-        saveSshFields(showToast = false)
         val privKey = prefs.sshPrivateKey
-        if (privKey.isNullOrBlank()) {
-            layoutSshConfig.visibility = View.VISIBLE
-            appendTerminal("\n$ $command\n[error] Falta clave privada SSH. Abre 'Config SSH'.\n")
+        if (privKey.isNullOrBlank() || !prefs.sshBound) {
+            ensureSshConfiguredAuto()
+            appendTerminal("\n$ $command\n[auto] Preparando claves SSH automáticamente… prueba en unos segundos.\n")
             return
         }
 
