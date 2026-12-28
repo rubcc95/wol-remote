@@ -66,8 +66,8 @@ jobs:
         run: |
           rm -rf /tmp/rune-host-src android/app/src/main/java/dev/rune
           git clone --depth 1 --filter=blob:none --sparse https://github.com/anomalyco/rune.git /tmp/rune-host-src
-          git -C /tmp/rune-host-src fetch --depth 1 origin d04aa428d1ea
-          git -C /tmp/rune-host-src checkout d04aa428d1ea
+          git -C /tmp/rune-host-src fetch --depth 1 origin d04aa428d1ea50281e3973116af439692e8b488f
+          git -C /tmp/rune-host-src checkout d04aa428d1ea50281e3973116af439692e8b488f
           git -C /tmp/rune-host-src sparse-checkout set crates/rune/android/src/main/java/dev/rune
           mkdir -p android/app/src/main/java/dev/rune
           cp -r /tmp/rune-host-src/crates/rune/android/src/main/java/dev/rune/* android/app/src/main/java/dev/rune/
