@@ -36,19 +36,49 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Cache Cargo dependencies
+      - name: Cache Cargo dependencies and targets
         uses: Swatinem/rust-cache@v2
+        with:
+          key: android-${{ matrix.abi }}
+          cache-on-failure: true
+          cache-all-crates: true
 
-      - name: Install Android NDK and cargo-ndk
+      - name: Resolve Android SDK paths
+        id: sdk
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          echo "root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          cargo install cargo-ndk --locked
+
+      - name: Cache Android NDK 27.2.12479018
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.sdk.outputs.root }}/ndk/27.2.12479018
+          key: android-ndk-27.2.12479018
+
+      - name: Install Android NDK and SDK packages
+        run: |
+          SDK_ROOT="${{ steps.sdk.outputs.root }}"
+          SDKMANAGER="$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          if [ ! -d "$SDK_ROOT/ndk/27.2.12479018" ]; then
+            "$SDKMANAGER" "ndk;27.2.12479018"
+          fi
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Cache cargo-ndk binary
+        id: cache-cargo-ndk
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-bin-linux-x64-v1
+
+      - name: Install cargo-ndk
+        if: steps.cache-cargo-ndk.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
 
       - name: Build optimized libwol_app.so (${{ matrix.abi }}) with Rune UI + SSH + boringtun
         run: |
@@ -62,7 +92,15 @@ jobs:
             --features rune-ui,ssh
           ls -lh "android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so"
 
+      - name: Cache Rune Android Kotlin host (pinned d04aa428d1ea)
+        id: cache-rune-host
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/java/dev/rune
+          key: rune-android-host-d04aa428d1ea50281e3973116af439692e8b488f
+
       - name: Fetch Rune Android Kotlin host (pinned d04aa428d1ea)
+        if: steps.cache-rune-host.outputs.cache-hit != 'true'
         run: |
           rm -rf /tmp/rune-host-src android/app/src/main/java/dev/rune
           git clone --depth 1 --filter=blob:none --sparse https://github.com/anomalyco/rune.git /tmp/rune-host-src
