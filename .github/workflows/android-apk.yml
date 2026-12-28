@@ -11,6 +11,9 @@ on:
       - "android/**"
       - ".github/workflows/android-apk.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build-native:
     name: Build ${{ matrix.abi }}
@@ -73,12 +76,13 @@ jobs:
         working-directory: android
         run: |
           gradle assembleRelease -PabiFilter=${{ matrix.abi }} --no-daemon
-          find app/build/outputs/apk/release -name "*.apk" -exec ls -lh {} \;
+          cp app/build/outputs/apk/release/app-release.apk "../vegadeo-remote-${{ matrix.abi }}.apk"
+          ls -lh "../vegadeo-remote-${{ matrix.abi }}.apk"
 
-      - name: Upload APK & native library (${{ matrix.abi }})
-        uses: actions/upload-artifact@v4
-        with:
-          name: wol-remote-${{ matrix.abi }}
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so
+      - name: Publish APK to GitHub Release (${{ matrix.abi }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas optimizadas (ARMv7 y ARM64)."
+          gh release upload latest "vegadeo-remote-${{ matrix.abi }}.apk" --clobber
+          gh release upload latest "android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so" --clobber || true
