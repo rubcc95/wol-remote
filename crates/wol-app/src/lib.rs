@@ -1,5 +1,9 @@
-//! Librería de `wol-app`.
-//! Incluye el puente JNI hacia Android `VpnService` usando `boringtun` (`wol_core::TunnelSession`).
+//! Librería de `wol-app` (**Vegadeo Remote**).
+//! - UI nativa con Rune (`--features rune-ui`, ver `src/ui.rs`).
+//! - Puente JNI hacia Android `VpnService` usando `boringtun` (`wol_core::TunnelSession`).
+
+#[cfg(feature = "rune-ui")]
+pub mod ui;
 
 #[cfg(target_os = "android")]
 pub mod android_vpn {

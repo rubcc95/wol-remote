@@ -8,6 +8,8 @@
 pub mod api;
 pub mod config;
 pub mod keys;
+#[cfg(feature = "ssh")]
+pub mod ssh;
 pub mod terminal;
 pub mod tunnel;
 
