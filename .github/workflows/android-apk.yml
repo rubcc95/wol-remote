@@ -16,6 +16,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
+
 jobs:
   build-native:
     name: Build ${{ matrix.abi }}
@@ -135,11 +139,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas optimizadas (ARMv7 y ARM64)."
-          gh release upload latest "vegadeo-remote-${{ matrix.abi }}.apk" --clobber
-          gh release upload latest "android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so" --clobber || true
+          upload_with_retry() {
+            local tag="$1"
+            local file="$2"
+            for i in 1 2 3; do
+              gh release upload "$tag" "$file" --clobber && return 0
+              echo "Retry $i uploading $file to $tag..."
+              sleep 3
+            done
+            return 1
+          }
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas optimizadas (ARMv7 y ARM64)." || true
+          upload_with_retry latest "vegadeo-remote-${{ matrix.abi }}.apk"
+          upload_with_retry latest "android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so" || true
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes
-            gh release upload "$TAG" "vegadeo-remote-${{ matrix.abi }}.apk" --clobber
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes || true
+            upload_with_retry "$TAG" "vegadeo-remote-${{ matrix.abi }}.apk"
           fi

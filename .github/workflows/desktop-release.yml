@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
 jobs:
   build-desktop:
     name: Build ${{ matrix.os_name }}
@@ -78,10 +82,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (Linux, Windows y Android)."
-          gh release upload latest "${{ matrix.asset_name }}" --clobber
+          upload_with_retry() {
+            local tag="$1"
+            local file="$2"
+            for i in 1 2 3; do
+              gh release upload "$tag" "$file" --clobber && return 0
+              echo "Retry $i uploading $file to $tag..."
+              sleep 3
+            done
+            return 1
+          }
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (Linux, Windows y Android)." || true
+          upload_with_retry latest "${{ matrix.asset_name }}"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes
-            gh release upload "$TAG" "${{ matrix.asset_name }}" --clobber
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes || true
+            upload_with_retry "$TAG" "${{ matrix.asset_name }}"
           fi
