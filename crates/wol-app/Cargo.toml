@@ -12,11 +12,15 @@ crate-type = ["rlib", "cdylib"]
 name = "wol-app"
 path = "src/main.rs"
 
+[features]
+default = []
+rune-ui = ["dep:rune"]
+ssh = ["wol-core/ssh"]
+
 [dependencies]
 anyhow = "1.0"
 wol-core = { path = "../wol-core" }
-# Interfaz gráfica nativa Rune (Linux/Windows/Android/iOS):
-# rune = { git = "https://github.com/anomalyco/rune", rev = "683630fb0185", optional = true }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d04aa428d1ea", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
