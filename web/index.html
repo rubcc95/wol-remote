@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#10141b" />
     <title>Vegadeo Remote</title>
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" href="./icono-192.png" />
-    <link rel="stylesheet" href="./estilo.css" />
+    <link rel="icon" href="./icon-192.png" />
+    <link rel="stylesheet" href="./style.css" />
     <script src="./qr.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
@@ -16,46 +16,46 @@
       <h1>Vegadeo Remote</h1>
 
       <section id="panel" hidden>
-        <button id="encender" type="button">
+        <button id="wake" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" /></svg>
-          <span id="encender-label">Encender</span>
+          <span id="wake-label">Wake</span>
         </button>
-        <p id="mensaje" role="status"></p>
-        <p id="pi"><span id="punto"></span><span id="pi-texto">Consultando…</span></p>
-        <p id="pc-estado" hidden><span id="pc-punto"></span><span id="pc-texto"></span></p>
+        <p id="message" role="status"></p>
+        <p id="pi"><span id="pi-dot"></span><span id="pi-text">Checking…</span></p>
+        <p id="pc-status" hidden><span id="pc-dot"></span><span id="pc-text"></span></p>
 
-        <div id="admin-acciones" hidden>
-          <button id="btn-invitar" class="secundario" type="button">Crear invitación</button>
-          <button id="btn-admin-acceso" class="secundario" type="button">Acceso admin</button>
+        <div id="admin-actions" hidden>
+          <button id="btn-invite" class="secondary" type="button">Create invite</button>
+          <button id="btn-admin-access" class="secondary" type="button">Admin access</button>
         </div>
 
-        <section id="resultado" hidden>
-          <div id="qr-wrap" aria-label="Código QR"></div>
-          <div class="fila-btn qr-toggle">
-            <button id="btn-qr-web" class="secundario" type="button">QR Web</button>
-            <button id="btn-qr-deep" class="secundario" type="button">QR Android</button>
+        <section id="result" hidden>
+          <div id="qr-wrap" aria-label="QR Code"></div>
+          <div class="btn-row qr-toggle">
+            <button id="btn-qr-web" class="secondary" type="button">QR Web</button>
+            <button id="btn-qr-deep" class="secondary" type="button">QR Android</button>
           </div>
-          <label for="resultado-deeplink">Deep link (Android)</label>
-          <textarea id="resultado-deeplink" readonly rows="2"></textarea>
-          <div class="fila-btn">
-            <button id="btn-copiar-deeplink" class="secundario" type="button">Copiar deep link</button>
+          <label for="result-deeplink">Deep link (Android)</label>
+          <textarea id="result-deeplink" readonly rows="2"></textarea>
+          <div class="btn-row">
+            <button id="btn-copy-deeplink" class="secondary" type="button">Copy deep link</button>
           </div>
-          <label for="resultado-web">URL web (iOS / navegador)</label>
-          <textarea id="resultado-web" readonly rows="2"></textarea>
-          <div class="fila-btn">
-            <button id="btn-copiar-web" class="secundario" type="button">Copiar URL web</button>
+          <label for="result-web">Web URL (iOS / browser)</label>
+          <textarea id="result-web" readonly rows="2"></textarea>
+          <div class="btn-row">
+            <button id="btn-copy-web" class="secondary" type="button">Copy web URL</button>
           </div>
         </section>
       </section>
 
-      <form id="vincular" hidden>
-        <p id="vincular-texto">Este dispositivo no está vinculado. Abre un enlace de invitación o introduce tu clave.</p>
-        <label for="clave">Código o clave</label>
-        <input id="clave" type="password" autocomplete="off" required />
-        <button type="submit">Vincular</button>
+      <form id="pair-form" hidden>
+        <p id="pair-text">This device is not paired. Open an invite link or enter your key.</p>
+        <label for="key-input">Code or key</label>
+        <input id="key-input" type="password" autocomplete="off" required />
+        <button type="submit">Pair</button>
       </form>
 
-      <noscript><p>Esta página necesita JavaScript.</p></noscript>
+      <noscript><p>This page requires JavaScript.</p></noscript>
     </main>
   </body>
 </html>

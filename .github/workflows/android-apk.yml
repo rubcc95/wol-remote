@@ -1,4 +1,4 @@
-name: Android APK (Kotlin)
+name: Android APK (Kotlin + boringtun)
 
 on:
   workflow_dispatch:
@@ -7,6 +7,9 @@ on:
       - "v*"
     paths:
       - "android/**"
+      - "crates/wol-vpn-jni/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/android-apk.yml"
 
 permissions:
@@ -41,11 +44,11 @@ jobs:
             echo "run_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --quiet "$PREV_TAG"..HEAD -- android .github/workflows/android-apk.yml; then
-            echo "No Android changes since $PREV_TAG; skipping build."
+          if git diff --quiet "$PREV_TAG"..HEAD -- android crates/wol-vpn-jni Cargo.toml Cargo.lock .github/workflows/android-apk.yml; then
+            echo "No Android/VPN changes since $PREV_TAG; skipping build."
             echo "run_build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Android changes detected since $PREV_TAG; building."
+            echo "Android/VPN changes detected since $PREV_TAG; building."
             echo "run_build=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -70,16 +73,39 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Install Android SDK packages
+      - name: Setup Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Rust build & cargo-ndk
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: android-boringtun-jni
+
+      - name: Install Android SDK & NDK
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           SDKMANAGER="$(command -v sdkmanager || ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Build minimal Kotlin APK
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk >/dev/null 2>&1 || cargo install cargo-ndk --locked
+
+      - name: Build minimal standalone boringtun JNI library
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -o android/app/src/main/jniLibs \
+            build --release -p wol-vpn-jni --lib
+          ls -lh android/app/src/main/jniLibs/*/libwol_vpn.so
+
+      - name: Build Android APK
         working-directory: android
         run: |
           gradle assembleRelease --no-daemon
@@ -100,7 +126,7 @@ jobs:
             done
             return 1
           }
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (wolr CLI para Linux/Windows y APK Android)." || true
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK with integrated boringtun VPN)." || true
           upload_with_retry latest "vegadeo-remote.apk"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"

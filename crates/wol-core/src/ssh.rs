@@ -1,5 +1,5 @@
-//! Cliente SSH interactivo (PTY) basado en `russh`, conectado a `TerminalScreen` (`vt100`).
-//! Activar con `--features ssh`.
+//! Interactive SSH client (PTY) powered by `russh`, connected to `TerminalScreen` (`vt100`).
+//! Enable with `--features ssh`.
 
 use crate::terminal::TerminalScreen;
 use anyhow::{bail, Context, Result};
@@ -17,7 +17,7 @@ impl client::Handler for ClientHandler {
         &mut self,
         _server_public_key: &russh::keys::PublicKey,
     ) -> std::result::Result<bool, Self::Error> {
-        // El túnel WireGuard ya autentica el extremo servidor (10.10.0.1).
+        // The WireGuard tunnel already authenticates the server endpoint (10.10.0.1).
         Ok(true)
     }
 }
@@ -40,33 +40,33 @@ impl SshSession {
         let config = Arc::new(client::Config::default());
         let mut handle = client::connect(config, (host, port), ClientHandler)
             .await
-            .with_context(|| format!("no se pudo conectar por SSH a {host}:{port}"))?;
+            .with_context(|| format!("failed to connect over SSH to {host}:{port}"))?;
 
         let key = decode_secret_key(private_openssh, None)
-            .context("clave privada SSH Ed25519 no válida")?;
+            .context("invalid Ed25519 SSH private key")?;
         let auth = handle
             .authenticate_publickey(
                 user,
                 PrivateKeyWithHashAlg::new(Arc::new(key), handle.best_supported_rsa_hash().await?.flatten()),
             )
             .await
-            .context("fallo en la autenticación SSH")?;
+            .context("SSH authentication failed")?;
         if !auth.success() {
-            bail!("el servidor SSH rechazó la clave pública para {user}");
+            bail!("SSH server rejected public key for {user}");
         }
 
         let channel = handle
             .channel_open_session()
             .await
-            .context("no se pudo abrir el canal SSH")?;
+            .context("failed to open SSH channel")?;
         channel
             .request_pty(false, "xterm-256color", cols as u32, rows as u32, 0, 0, &[])
             .await
-            .context("no se pudo solicitar PTY")?;
+            .context("failed to request PTY")?;
         channel
             .request_shell(false)
             .await
-            .context("no se pudo abrir shell remota")?;
+            .context("failed to open remote shell")?;
 
         Ok(Self {
             channel,
@@ -79,7 +79,7 @@ impl SshSession {
         self.channel
             .data(data)
             .await
-            .context("error enviando datos al PTY SSH")
+            .context("error sending data to SSH PTY")
     }
 
     pub async fn resize(&self, rows: u16, cols: u16) -> Result<()> {
@@ -89,11 +89,11 @@ impl SshSession {
         self.channel
             .window_change(cols as u32, rows as u32, 0, 0)
             .await
-            .context("error redimensionando PTY")
+            .context("error resizing PTY")
     }
 
-    /// Lee un evento del canal SSH y lo procesa en el buffer VT100.
-    /// Devuelve `false` cuando la sesión termina.
+    /// Reads one event from the SSH channel and processes it into the VT100 buffer.
+    /// Returns `false` when the session ends.
     pub async fn poll(&mut self) -> bool {
         match self.channel.wait().await {
             Some(ChannelMsg::Data { data }) => {
@@ -113,7 +113,7 @@ impl SshSession {
         }
     }
 
-    /// Ejecuta un comando puntual por SSH (por ejemplo `shutdown -t 0`) y cierra el canal.
+    /// Runs a single command over SSH (for example `shutdown -t 0`) and closes the channel.
     pub async fn exec_command(
         host: &str,
         port: u16,
@@ -124,29 +124,29 @@ impl SshSession {
         let config = Arc::new(client::Config::default());
         let mut handle = client::connect(config, (host, port), ClientHandler)
             .await
-            .with_context(|| format!("no se pudo conectar por SSH a {host}:{port}"))?;
+            .with_context(|| format!("failed to connect over SSH to {host}:{port}"))?;
 
         let key = decode_secret_key(private_openssh, None)
-            .context("clave privada SSH Ed25519 no válida")?;
+            .context("invalid Ed25519 SSH private key")?;
         let auth = handle
             .authenticate_publickey(
                 user,
                 PrivateKeyWithHashAlg::new(Arc::new(key), handle.best_supported_rsa_hash().await?.flatten()),
             )
             .await
-            .context("fallo en la autenticación SSH")?;
+            .context("SSH authentication failed")?;
         if !auth.success() {
-            bail!("el servidor SSH rechazó la clave pública para {user}");
+            bail!("SSH server rejected public key for {user}");
         }
 
         let channel = handle
             .channel_open_session()
             .await
-            .context("no se pudo abrir el canal SSH")?;
+            .context("failed to open SSH channel")?;
         channel
             .exec(true, command)
             .await
-            .with_context(|| format!("error ejecutando '{command}' por SSH"))?;
+            .with_context(|| format!("error executing '{command}' over SSH"))?;
         let _ = channel.eof().await;
         let _ = channel.close().await;
         Ok(())

@@ -1,36 +1,63 @@
 interface Env {
   DB: D1Database;
-  /** La usa la Raspberry (y el daemon del PC servidor). Permite /seq, /pc/latido y sync de peers. */
-  CLAVE_LECTURA?: string;
-  /** Clave maestra del administrador. Permite todo, incluidas invitaciones y vinculación SSH. */
-  CLAVE_ENCENDIDO?: string;
-  /** Opcional: clave pública WireGuard del servidor (también la reporta /pc/latido). */
+  /** Used by the Raspberry Pi (/seq) and PC server daemon (/pc/heartbeat, peer sync). */
+  READ_KEY?: string;
+  /** Master admin key. Grants full access including invites, logs, and pairing. */
+  ADMIN_KEY?: string;
+  /** Optional: WireGuard server public key (also reported by /pc/heartbeat). */
   WG_SERVER_PUB?: string;
 }
 
-interface Fila {
+interface StateRow {
   seq: string;
   seq_at: number;
-  visto_at: number | null;
+  seen_at: number | null;
   ip: string | null;
   ip_at: number | null;
-  pc_visto_at: number | null;
+  pc_seen_at: number | null;
   wg_server_pub: string | null;
 }
 
 interface PeerRow {
   id: number;
-  nombre: string;
+  name: string;
   wg_pub: string;
   ssh_pub: string;
-  ip_wg: string;
+  wg_ip: string;
 }
 
-const PC_ONLINE_SEGUNDOS = 60;
-const PUERTO_WG = 51820;
-const USUARIO_SSH = "hagans";
+interface DeviceRow {
+  hash: string;
+  name: string;
+  is_admin: number;
+}
 
-const segundosDesde = (ms: number) => Math.max(0, Math.round((Date.now() - ms) / 1000));
+interface InviteRow {
+  hash: string;
+  name: string;
+  is_admin: number;
+}
+
+interface Caller {
+  id: string;
+  name: string;
+  admin: boolean;
+}
+
+interface LogRow {
+  id: number;
+  event: string;
+  device_id: string | null;
+  device_name: string | null;
+  detail: string | null;
+  created_at: number;
+}
+
+const PC_ONLINE_SECONDS = 60;
+const WG_PORT = 51820;
+const SSH_USER = "hagans";
+
+const secondsSince = (ms: number) => Math.max(0, Math.round((Date.now() - ms) / 1000));
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -39,75 +66,106 @@ const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Max-Age": "86400",
 };
 
-const responder = (datos: unknown, status = 200) =>
-  Response.json(datos, {
+const jsonResponse = (data: unknown, status = 200) =>
+  Response.json(data, {
     status,
     headers: { "Cache-Control": "no-store", ...CORS_HEADERS },
   });
 
-const huella = (texto: string) =>
-  crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto));
+const sha256 = (text: string) =>
+  crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 
-async function huellaHex(texto: string): Promise<string> {
-  const bytes = new Uint8Array(await huella(texto));
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = new Uint8Array(await sha256(text));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function generarClave(): string {
+function generateToken(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  let binario = "";
-  for (const b of bytes) binario += String.fromCharCode(b);
-  return btoa(binario).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function extraerBearer(request: Request): string | undefined {
+function extractBearer(request: Request): string | undefined {
   return request.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
 }
 
-async function autorizado(request: Request, clave: string | undefined): Promise<boolean> {
-  const recibida = extraerBearer(request);
-  // Sin clave configurada no entra nadie.
-  if (!clave || !recibida) return false;
-  const [a, b] = await Promise.all([huella(recibida), huella(clave)]);
+function sanitizeName(raw: unknown, fallback = "device"): string {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.trim().replace(/[\r\n\t]+/g, " ").slice(0, 48);
+  return cleaned || fallback;
+}
+
+async function isAuthorizedKey(request: Request, key: string | undefined): Promise<boolean> {
+  const token = extractBearer(request);
+  if (!key || !token) return false;
+  const [a, b] = await Promise.all([sha256(token), sha256(key)]);
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
-/** Acepta la clave maestra o la clave permanente de un dispositivo vinculado. */
-async function autorizadoEncendido(request: Request, env: Env): Promise<boolean> {
-  if (await autorizado(request, env.CLAVE_ENCENDIDO)) return true;
-  const recibida = extraerBearer(request);
-  if (!recibida) return false;
-  const hash = await huellaHex(recibida);
-  const fila = await env.DB.prepare("SELECT 1 FROM dispositivos WHERE hash = ?").bind(hash).first();
-  return fila !== null;
+/** Identifies the caller: master admin key or a paired device stored in D1. */
+async function identifyCaller(request: Request, env: Env): Promise<Caller | null> {
+  if (await isAuthorizedKey(request, env.ADMIN_KEY)) {
+    return { id: "admin", name: "admin", admin: true };
+  }
+  const token = extractBearer(request);
+  if (!token) return null;
+  const hash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    "SELECT hash, name, is_admin FROM devices WHERE hash = ?",
+  )
+    .bind(hash)
+    .first<DeviceRow>();
+  if (!row) return null;
+  return {
+    id: row.hash.slice(0, 12),
+    name: row.name || "device",
+    admin: row.is_admin === 1,
+  };
 }
 
-/** Raspberry: devuelve el seq, apunta que ha consultado y guarda su IP pública si cambia. */
-async function leerSeq(request: Request, env: Env): Promise<Response> {
-  const ahora = Date.now();
+async function recordLog(
+  env: Env,
+  event: string,
+  deviceId: string | null,
+  deviceName: string | null,
+  detail: string | null = null,
+): Promise<void> {
+  await env.DB.prepare(
+    "INSERT INTO logs (event, device_id, device_name, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+  )
+    .bind(event, deviceId, deviceName, detail, Date.now())
+    .run();
+}
+
+/** Raspberry Pi endpoint (returns both `age` and `edad` for existing flashed Pi compatibility). */
+async function handleReadSeq(request: Request, env: Env): Promise<Response> {
+  const now = Date.now();
   const ip = request.headers.get("CF-Connecting-IP")?.trim() || null;
-  const fila = ip
+  const row = ip
     ? await env.DB.prepare(
-        `UPDATE estado
-         SET visto_at = ?,
+        `UPDATE state
+         SET seen_at = ?,
              ip_at = CASE WHEN ip IS NULL OR ip != ? THEN ? ELSE ip_at END,
              ip = ?
          WHERE id = 1
          RETURNING seq, seq_at`,
       )
-        .bind(ahora, ip, ahora, ip)
-        .first<Fila>()
-    : await env.DB.prepare("UPDATE estado SET visto_at = ? WHERE id = 1 RETURNING seq, seq_at")
-        .bind(ahora)
-        .first<Fila>();
-  if (!fila) return responder({ error: "sin estado" }, 500);
-  return responder({ seq: fila.seq, edad: segundosDesde(fila.seq_at) });
+        .bind(now, ip, now, ip)
+        .first<StateRow>()
+    : await env.DB.prepare("UPDATE state SET seen_at = ? WHERE id = 1 RETURNING seq, seq_at")
+        .bind(now)
+        .first<StateRow>();
+  if (!row) return jsonResponse({ error: "missing state" }, 500);
+  const age = secondsSince(row.seq_at);
+  return jsonResponse({ seq: row.seq, age, edad: age });
 }
 
-/** PC servidor (modo multi-user.target): latido de presencia + clave pública WireGuard opcional. */
-async function latidoPc(request: Request, env: Env): Promise<Response> {
-  const ahora = Date.now();
+/** PC daemon heartbeat. */
+async function handlePcHeartbeat(request: Request, env: Env): Promise<Response> {
+  const now = Date.now();
   let wgPub: string | null = null;
   try {
     const body = (await request.json()) as { wg_pub?: unknown };
@@ -115,204 +173,265 @@ async function latidoPc(request: Request, env: Env): Promise<Response> {
       wgPub = body.wg_pub.trim();
     }
   } catch {
-    // Cuerpo vacío o no JSON: solo actualiza pc_visto_at.
+    // Empty or non-JSON body: only update pc_seen_at.
   }
 
   const ip = request.headers.get("CF-Connecting-IP")?.trim() || null;
   if (wgPub && ip) {
     await env.DB.prepare(
-      `UPDATE estado
-       SET pc_visto_at = ?,
+      `UPDATE state
+       SET pc_seen_at = ?,
            wg_server_pub = ?,
            ip_at = CASE WHEN ip IS NULL OR ip != ? THEN ? ELSE ip_at END,
            ip = ?
        WHERE id = 1`,
     )
-      .bind(ahora, wgPub, ip, ahora, ip)
+      .bind(now, wgPub, ip, now, ip)
       .run();
   } else if (wgPub) {
-    await env.DB.prepare("UPDATE estado SET pc_visto_at = ?, wg_server_pub = ? WHERE id = 1")
-      .bind(ahora, wgPub)
+    await env.DB.prepare("UPDATE state SET pc_seen_at = ?, wg_server_pub = ? WHERE id = 1")
+      .bind(now, wgPub)
       .run();
   } else {
-    await env.DB.prepare("UPDATE estado SET pc_visto_at = ? WHERE id = 1").bind(ahora).run();
+    await env.DB.prepare("UPDATE state SET pc_seen_at = ? WHERE id = 1").bind(now).run();
   }
 
-  return responder({ ok: true });
+  return jsonResponse({ ok: true });
 }
 
-/** Dispositivo autorizado: devuelve la última IP pública vista de casa. */
-async function verIp(env: Env): Promise<Response> {
-  const fila = await env.DB.prepare("SELECT ip, ip_at FROM estado WHERE id = 1").first<Fila>();
-  if (!fila) return responder({ error: "sin estado" }, 500);
-  return responder({
-    ip: fila.ip,
-    edad: fila.ip_at === null ? null : segundosDesde(fila.ip_at),
+async function handleGetIp(env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT ip, ip_at FROM state WHERE id = 1").first<StateRow>();
+  if (!row) return jsonResponse({ error: "missing state" }, 500);
+  return jsonResponse({
+    ip: row.ip,
+    age: row.ip_at === null ? null : secondsSince(row.ip_at),
   });
 }
 
-/** Móvil/PC: cambia el seq para que la Raspberry encienda el PC. */
-async function encender(env: Env): Promise<Response> {
-  await env.DB.prepare("UPDATE estado SET seq = ?, seq_at = ? WHERE id = 1")
+async function handleWake(env: Env, caller: Caller): Promise<Response> {
+  await env.DB.prepare("UPDATE state SET seq = ?, seq_at = ? WHERE id = 1")
     .bind(crypto.randomUUID(), Date.now())
     .run();
-  return responder({ ok: true });
+  await recordLog(env, "wake", caller.id, caller.name, null);
+  return jsonResponse({ ok: true });
 }
 
-async function verEstado(request: Request, env: Env): Promise<Response> {
-  const fila = await env.DB.prepare(
-    "SELECT seq, seq_at, visto_at, pc_visto_at, ip FROM estado WHERE id = 1",
-  ).first<Fila>();
-  if (!fila) return responder({ error: "sin estado" }, 500);
-  const admin = await autorizado(request, env.CLAVE_ENCENDIDO);
-  const pcVisto = fila.pc_visto_at === null ? null : segundosDesde(fila.pc_visto_at);
-  return responder({
-    visto: fila.visto_at === null ? null : segundosDesde(fila.visto_at),
-    recogida: fila.visto_at !== null && fila.visto_at > fila.seq_at,
-    pc_visto: pcVisto,
-    pc_online: pcVisto !== null && pcVisto <= PC_ONLINE_SEGUNDOS,
-    admin,
-    ip: admin ? fila.ip : null,
+async function handleStatus(env: Env, caller: Caller): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT seq, seq_at, seen_at, pc_seen_at, ip FROM state WHERE id = 1",
+  ).first<StateRow>();
+  if (!row) return jsonResponse({ error: "missing state" }, 500);
+  const pcLastSeen = row.pc_seen_at === null ? null : secondsSince(row.pc_seen_at);
+  return jsonResponse({
+    seen: row.seen_at === null ? null : secondsSince(row.seen_at),
+    picked_up: row.seen_at !== null && row.seen_at > row.seq_at,
+    pc_seen: pcLastSeen,
+    pc_online: pcLastSeen !== null && pcLastSeen <= PC_ONLINE_SECONDS,
+    admin: caller.admin,
+    device_id: caller.id,
+    name: caller.name,
+    ip: caller.admin ? row.ip : null,
   });
 }
 
-/** Solo clave maestra: crea un código de vinculación web de un solo uso. */
-async function crearInvitacion(env: Env): Promise<Response> {
-  const codigo = generarClave();
-  const hash = await huellaHex(codigo);
-  await env.DB.prepare("INSERT INTO invitaciones (hash, creada_at) VALUES (?, ?)")
-    .bind(hash, Date.now())
-    .run();
-  return responder({ codigo }, 201);
-}
-
-/** Público: consume el código de un solo uso y entrega una clave permanente propia. */
-async function canjearInvitacion(request: Request, env: Env): Promise<Response> {
-  let codigo: unknown;
+/** Admin only: creates a one-time invitation code with a device name and role. */
+async function handleCreateInvite(request: Request, env: Env, caller: Caller): Promise<Response> {
+  let rawName: unknown = undefined;
+  let adminFlag = false;
   try {
-    ({ codigo } = (await request.json()) as { codigo?: unknown });
+    const body = (await request.json()) as { name?: unknown; admin?: unknown };
+    rawName = body?.name;
+    adminFlag = body?.admin === true;
   } catch {
-    return responder({ error: "petición no válida" }, 400);
+    // Empty body falls back to default name and non-admin role.
   }
-  if (typeof codigo !== "string" || !codigo) {
-    return responder({ error: "código no válido" }, 400);
-  }
-  const hashInv = await huellaHex(codigo);
-  const consumida = await env.DB.prepare(
-    "DELETE FROM invitaciones WHERE hash = ? RETURNING hash",
+  const name = sanitizeName(rawName, "device");
+  const code = generateToken();
+  const hash = await sha256Hex(code);
+  await env.DB.prepare(
+    "INSERT INTO invites (hash, name, is_admin, created_at) VALUES (?, ?, ?, ?)",
   )
-    .bind(hashInv)
-    .first();
-  if (!consumida) return responder({ error: "código no válido o ya usado" }, 401);
-
-  const clave = generarClave();
-  const hashClave = await huellaHex(clave);
-  await env.DB.prepare("INSERT INTO dispositivos (hash, creado_at) VALUES (?, ?)")
-    .bind(hashClave, Date.now())
+    .bind(hash, name, adminFlag ? 1 : 0, Date.now())
     .run();
-  return responder({ clave });
+  await recordLog(
+    env,
+    "invite_created",
+    caller.id,
+    caller.name,
+    `for=${name} role=${adminFlag ? "admin" : "device"}`,
+  );
+  return jsonResponse({ code, name, admin: adminFlag }, 201);
 }
 
-/** Solo clave maestra: genera un código de un solo uso para vincular WireGuard + SSH. */
-async function crearCodigoVincular(env: Env): Promise<Response> {
-  const codigo = generarClave();
-  const hash = await huellaHex(codigo);
-  await env.DB.prepare("INSERT INTO vincular_codigos (hash, creada_at) VALUES (?, ?)")
+/** Public: consumes a one-time invite code and issues a permanent device token. */
+async function handleRedeemInvite(request: Request, env: Env): Promise<Response> {
+  let code: unknown;
+  try {
+    ({ code } = (await request.json()) as { code?: unknown });
+  } catch {
+    return jsonResponse({ error: "invalid request" }, 400);
+  }
+  if (typeof code !== "string" || !code) {
+    return jsonResponse({ error: "invalid code" }, 400);
+  }
+  const inviteHash = await sha256Hex(code);
+  const consumed = await env.DB.prepare(
+    "DELETE FROM invites WHERE hash = ? RETURNING hash, name, is_admin",
+  )
+    .bind(inviteHash)
+    .first<InviteRow>();
+  if (!consumed) return jsonResponse({ error: "invalid or already used code" }, 401);
+
+  const name = sanitizeName(consumed.name, "device");
+  const isAdmin = consumed.is_admin === 1;
+  const token = generateToken();
+  const tokenHash = await sha256Hex(token);
+  await env.DB.prepare(
+    "INSERT INTO devices (hash, name, is_admin, created_at) VALUES (?, ?, ?, ?)",
+  )
+    .bind(tokenHash, name, isAdmin ? 1 : 0, Date.now())
+    .run();
+  const deviceId = tokenHash.slice(0, 12);
+  await recordLog(
+    env,
+    "invite_redeemed",
+    deviceId,
+    name,
+    `role=${isAdmin ? "admin" : "device"}`,
+  );
+  return jsonResponse({ token, id: deviceId, name, admin: isAdmin });
+}
+
+/** Records an SSH connection made by an authorized client. */
+async function handleLogSsh(request: Request, env: Env, caller: Caller): Promise<Response> {
+  let detail: string | null = null;
+  try {
+    const body = (await request.json()) as { detail?: unknown };
+    if (typeof body?.detail === "string" && body.detail.trim()) {
+      detail = body.detail.trim().slice(0, 120);
+    }
+  } catch {
+    // Empty body allowed.
+  }
+  await recordLog(env, "ssh_connect", caller.id, caller.name, detail);
+  return jsonResponse({ ok: true });
+}
+
+/** Admin only: lists recent audit log entries. */
+async function handleGetLogs(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const rawLimit = Number(url.searchParams.get("limit") ?? "50");
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
+  const { results } = await env.DB.prepare(
+    "SELECT id, event, device_id, device_name, detail, created_at FROM logs ORDER BY id DESC LIMIT ?",
+  )
+    .bind(limit)
+    .all<LogRow>();
+  return jsonResponse({ logs: results ?? [] });
+}
+
+/** Admin only: generates a one-time code to register WireGuard + SSH keys. */
+async function handleCreatePairingCode(env: Env): Promise<Response> {
+  const code = generateToken();
+  const hash = await sha256Hex(code);
+  await env.DB.prepare("INSERT INTO pairing_codes (hash, created_at) VALUES (?, ?)")
     .bind(hash, Date.now())
     .run();
-  return responder({ codigo }, 201);
+  return jsonResponse({ code }, 201);
 }
 
-async function siguienteIpWg(env: Env): Promise<string | null> {
-  const { results } = await env.DB.prepare("SELECT ip_wg FROM peers").all<{ ip_wg: string }>();
-  const usadas = new Set<string>(["10.10.0.1", "10.10.0.2", "10.10.0.3"]);
-  for (const r of results ?? []) usadas.add(r.ip_wg);
+async function nextWireGuardIp(env: Env): Promise<string | null> {
+  const { results } = await env.DB.prepare("SELECT wg_ip FROM peers").all<{ wg_ip: string }>();
+  const used = new Set<string>(["10.10.0.1", "10.10.0.2", "10.10.0.3"]);
+  for (const r of results ?? []) used.add(r.wg_ip);
   for (let oct = 4; oct <= 254; oct++) {
-    const candidata = `10.10.0.${oct}`;
-    if (!usadas.has(candidata)) return candidata;
+    const candidate = `10.10.0.${oct}`;
+    if (!used.has(candidate)) return candidate;
   }
   return null;
 }
 
-/** Público (protegido por código de un solo uso): registra claves públicas WG + SSH. */
-async function canjearVincular(request: Request, env: Env): Promise<Response> {
-  let body: { codigo?: unknown; wg_pub?: unknown; ssh_pub?: unknown; nombre?: unknown };
+/** Public (protected by one-time pairing code): registers WG + SSH public keys. */
+async function handleRedeemPairing(request: Request, env: Env): Promise<Response> {
+  let body: { code?: unknown; wg_pub?: unknown; ssh_pub?: unknown; name?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
-    return responder({ error: "petición no válida" }, 400);
+    return jsonResponse({ error: "invalid request" }, 400);
   }
-  const codigo = typeof body.codigo === "string" ? body.codigo.trim() : "";
+  const code = typeof body.code === "string" ? body.code.trim() : "";
   const wgPub = typeof body.wg_pub === "string" ? body.wg_pub.trim() : "";
   const sshPub = typeof body.ssh_pub === "string" ? body.ssh_pub.trim() : "";
-  const nombreRaw = typeof body.nombre === "string" ? body.nombre.trim() : "cliente";
-  const nombre = nombreRaw.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 32) || "cliente";
+  const rawName = typeof body.name === "string" ? body.name.trim() : "client";
+  const name = rawName.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 32) || "client";
 
-  if (!codigo) return responder({ error: "falta código" }, 400);
+  if (!code) return jsonResponse({ error: "missing code" }, 400);
   if (!/^[A-Za-z0-9+/]{43}=$/.test(wgPub)) {
-    return responder({ error: "clave pública WireGuard no válida" }, 400);
+    return jsonResponse({ error: "invalid WireGuard public key" }, 400);
   }
   if (!/^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+/.test(sshPub)) {
-    return responder({ error: "clave pública SSH no válida" }, 400);
+    return jsonResponse({ error: "invalid SSH public key" }, 400);
   }
 
-  const hashCod = await huellaHex(codigo);
-  const consumido = await env.DB.prepare(
-    "DELETE FROM vincular_codigos WHERE hash = ? RETURNING hash",
+  const codeHash = await sha256Hex(code);
+  const consumed = await env.DB.prepare(
+    "DELETE FROM pairing_codes WHERE hash = ? RETURNING hash",
   )
-    .bind(hashCod)
+    .bind(codeHash)
     .first();
-  if (!consumido) return responder({ error: "código no válido o ya usado" }, 401);
+  if (!consumed) return jsonResponse({ error: "invalid or already used code" }, 401);
 
-  const ipWg = await siguienteIpWg(env);
-  if (!ipWg) return responder({ error: "sin direcciones IP libres en 10.10.0.0/24" }, 503);
+  const wgIp = await nextWireGuardIp(env);
+  if (!wgIp) return jsonResponse({ error: "no free IP addresses in 10.10.0.0/24" }, 503);
 
   try {
     await env.DB.prepare(
-      "INSERT INTO peers (nombre, wg_pub, ssh_pub, ip_wg, creado_at, sincronizado) VALUES (?, ?, ?, ?, ?, 0)",
+      "INSERT INTO peers (name, wg_pub, ssh_pub, wg_ip, created_at, synced) VALUES (?, ?, ?, ?, ?, 0)",
     )
-      .bind(nombre, wgPub, sshPub, ipWg, Date.now())
+      .bind(name, wgPub, sshPub, wgIp, Date.now())
       .run();
   } catch {
-    return responder({ error: "esta clave WireGuard ya está registrada" }, 409);
+    return jsonResponse({ error: "this WireGuard key is already registered" }, 409);
   }
 
-  const estado = await env.DB.prepare("SELECT ip, wg_server_pub FROM estado WHERE id = 1").first<Fila>();
-  return responder({
-    ip_wg: ipWg,
-    server_wg_pub: env.WG_SERVER_PUB || estado?.wg_server_pub || null,
-    endpoint_ip: estado?.ip || null,
-    endpoint_port: PUERTO_WG,
-    usuario: USUARIO_SSH,
+  await recordLog(env, "ssh_connect", null, name, `pair wg+ssh wg_ip=${wgIp}`);
+
+  const state = await env.DB.prepare("SELECT ip, wg_server_pub FROM state WHERE id = 1").first<StateRow>();
+  return jsonResponse({
+    wg_ip: wgIp,
+    server_wg_pub: env.WG_SERVER_PUB || state?.wg_server_pub || null,
+    endpoint_ip: state?.ip || null,
+    endpoint_port: WG_PORT,
+    user: SSH_USER,
   });
 }
 
-/** PC servidor: recoge peers nuevos aún no aplicados a wg0.conf / authorized_keys. */
-async function pendientesVincular(env: Env): Promise<Response> {
+/** PC server daemon: returns peers not yet applied to wg0.conf / authorized_keys. */
+async function handlePendingPeers(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    "SELECT id, nombre, wg_pub, ssh_pub, ip_wg FROM peers WHERE sincronizado = 0 ORDER BY id ASC",
+    "SELECT id, name, wg_pub, ssh_pub, wg_ip FROM peers WHERE synced = 0 ORDER BY id ASC",
   ).all<PeerRow>();
-  return responder({ peers: results ?? [] });
+  return jsonResponse({ peers: results ?? [] });
 }
 
-/** PC servidor: marca como sincronizados los peers ya aplicados. */
-async function confirmarVincular(request: Request, env: Env): Promise<Response> {
+/** PC server daemon: marks applied peers as synced. */
+async function handleConfirmPeers(request: Request, env: Env): Promise<Response> {
   let body: { ids?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
-    return responder({ error: "petición no válida" }, 400);
+    return jsonResponse({ error: "invalid request" }, 400);
   }
   const ids = Array.isArray(body.ids)
     ? body.ids.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x > 0)
     : [];
-  if (ids.length === 0) return responder({ ok: true, actualizados: 0 });
+  if (ids.length === 0) return jsonResponse({ ok: true, updated: 0 });
 
   const stmts = ids.map((id) =>
-    env.DB.prepare("UPDATE peers SET sincronizado = 1 WHERE id = ?").bind(id),
+    env.DB.prepare("UPDATE peers SET synced = 1 WHERE id = ?").bind(id),
   );
   await env.DB.batch(stmts);
-  return responder({ ok: true, actualizados: ids.length });
+  return jsonResponse({ ok: true, updated: ids.length });
 }
 
 export default {
@@ -321,59 +440,82 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
     const { pathname } = new URL(request.url);
+
+    // Raspberry Pi route.
     if (pathname === "/seq") {
-      if (request.method !== "GET") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_LECTURA))) return responder({ error: "clave no válida" }, 401);
-      return leerSeq(request, env);
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      if (!(await isAuthorizedKey(request, env.READ_KEY))) return jsonResponse({ error: "invalid key" }, 401);
+      return handleReadSeq(request, env);
     }
-    if (pathname === "/pc/latido") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_LECTURA))) return responder({ error: "clave no válida" }, 401);
-      return latidoPc(request, env);
+
+    // PC daemon routes.
+    if (pathname === "/pc/heartbeat") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      if (!(await isAuthorizedKey(request, env.READ_KEY))) return jsonResponse({ error: "invalid key" }, 401);
+      return handlePcHeartbeat(request, env);
     }
+    if (pathname === "/pair/pending") {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      if (!(await isAuthorizedKey(request, env.READ_KEY))) return jsonResponse({ error: "invalid key" }, 401);
+      return handlePendingPeers(env);
+    }
+    if (pathname === "/pair/confirm") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      if (!(await isAuthorizedKey(request, env.READ_KEY))) return jsonResponse({ error: "invalid key" }, 401);
+      return handleConfirmPeers(request, env);
+    }
+
+    // Client API routes.
     if (pathname === "/wake") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizadoEncendido(request, env))) return responder({ error: "clave no válida" }, 401);
-      return encender(env);
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller) return jsonResponse({ error: "invalid key" }, 401);
+      return handleWake(env, caller);
     }
-    if (pathname === "/estado") {
-      if (request.method !== "GET") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizadoEncendido(request, env))) return responder({ error: "clave no válida" }, 401);
-      return verEstado(request, env);
+    if (pathname === "/status") {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller) return jsonResponse({ error: "invalid key" }, 401);
+      return handleStatus(env, caller);
     }
-    if (pathname === "/invitar") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_ENCENDIDO))) return responder({ error: "clave no válida" }, 401);
-      return crearInvitacion(env);
+    if (pathname === "/invite") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller || !caller.admin) return jsonResponse({ error: "invalid key" }, 401);
+      return handleCreateInvite(request, env, caller);
     }
-    if (pathname === "/canjear") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      return canjearInvitacion(request, env);
+    if (pathname === "/redeem") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      return handleRedeemInvite(request, env);
+    }
+    if (pathname === "/logs") {
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller || !caller.admin) return jsonResponse({ error: "invalid key" }, 401);
+      return handleGetLogs(request, env);
+    }
+    if (pathname === "/log/ssh") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller) return jsonResponse({ error: "invalid key" }, 401);
+      return handleLogSsh(request, env, caller);
     }
     if (pathname === "/ip") {
-      if (request.method !== "GET") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizadoEncendido(request, env))) return responder({ error: "clave no válida" }, 401);
-      return verIp(env);
+      if (request.method !== "GET") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller) return jsonResponse({ error: "invalid key" }, 401);
+      return handleGetIp(env);
     }
-    if (pathname === "/vincular/crear") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_ENCENDIDO))) return responder({ error: "clave no válida" }, 401);
-      return crearCodigoVincular(env);
+    if (pathname === "/pair/create") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      const caller = await identifyCaller(request, env);
+      if (!caller || !caller.admin) return jsonResponse({ error: "invalid key" }, 401);
+      return handleCreatePairingCode(env);
     }
-    if (pathname === "/vincular/canjear") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      return canjearVincular(request, env);
+    if (pathname === "/pair/redeem") {
+      if (request.method !== "POST") return jsonResponse({ error: "method not allowed" }, 405);
+      return handleRedeemPairing(request, env);
     }
-    if (pathname === "/vincular/pendientes") {
-      if (request.method !== "GET") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_LECTURA))) return responder({ error: "clave no válida" }, 401);
-      return pendientesVincular(env);
-    }
-    if (pathname === "/vincular/confirmar") {
-      if (request.method !== "POST") return responder({ error: "método no permitido" }, 405);
-      if (!(await autorizado(request, env.CLAVE_LECTURA))) return responder({ error: "clave no válida" }, 401);
-      return confirmarVincular(request, env);
-    }
-    return responder({ error: "no existe" }, 404);
+    return jsonResponse({ error: "not found" }, 404);
   },
 } satisfies ExportedHandler<Env>;

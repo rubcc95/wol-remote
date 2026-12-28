@@ -1,5 +1,5 @@
 [Unit]
-Description=wol-remote: ejecuta el latido y sync de peers cada 20 s en modo servidor
+Description=wol-remote: runs heartbeat and peer sync every 20s in server mode
 ConditionKernelCommandLine=systemd.unit=multi-user.target
 
 [Timer]

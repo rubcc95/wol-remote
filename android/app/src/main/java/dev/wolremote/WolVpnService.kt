@@ -11,8 +11,8 @@ import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * VpnService de Android conectado al motor userspace WireGuard (`boringtun`)
- * compilado dentro de `libwol_app.so` (ver `crates/wol-app/src/lib.rs`).
+ * Android VpnService connected to the standalone `boringtun` JNI library
+ * (`libwol_vpn.so`, built from `crates/wol-vpn-jni`).
  */
 class WolVpnService : VpnService() {
 
@@ -153,7 +153,7 @@ class WolVpnService : VpnService() {
         const val EXTRA_ENDPOINT_PORT = "endpoint_port"
 
         init {
-            System.loadLibrary("wol_app")
+            System.loadLibrary("wol_vpn")
         }
 
         @JvmStatic external fun nativeCreate(clientPrivB64: String, serverPubB64: String): Long

@@ -1,4 +1,4 @@
-﻿# Instala wolr (CLI de Vegadeo Remote) en Windows desde la última release de GitHub.
+﻿# Installs wolr (Vegadeo Remote CLI) on Windows from the latest GitHub release.
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:WOLR_REPO) { $env:WOLR_REPO } else { "rubcc95/wol-remote" }
@@ -9,7 +9,7 @@ $Url = "https://github.com/$Repo/releases/download/latest/$Asset"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
-Write-Host "Descargando wolr desde: $Url"
+Write-Host "Downloading wolr from: $Url"
 Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -19,11 +19,11 @@ if ($Entries -notcontains $InstallDir) {
     $NewPath = (@($Entries) + $InstallDir) -join ";"
     [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
     $env:Path = "$env:Path;$InstallDir"
-    Write-Host "Añadido al PATH de usuario: $InstallDir"
-    Write-Host "Si ya tenías otra terminal abierta, reiníciala para usar 'wolr'."
+    Write-Host "Added to user PATH: $InstallDir"
+    Write-Host "Restart any already-open terminal to use 'wolr'."
 } else {
-    Write-Host "$InstallDir ya está en el PATH de usuario."
+    Write-Host "$InstallDir is already in your user PATH."
 }
 
-Write-Host "Instalado correctamente en: $Dest"
-Write-Host "Ejecuta: wolr --help"
+Write-Host "Installed successfully to: $Dest"
+Write-Host "Run: wolr --help"

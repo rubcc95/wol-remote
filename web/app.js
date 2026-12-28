@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
-const ALMACEN = "clave";
-const ESPERA_PI = 60_000;
-const PI_CONECTADA = 90;
+const STORAGE_KEY = "key";
+const PI_WAIT_MS = 60_000;
+const PI_ONLINE_SEC = 90;
 
 const DEFAULT_WORKER_URL = "https://wol.rubcc95.workers.dev";
 const DEFAULT_WEB_URL = "https://rubcc95.github.io/wol-remote";
@@ -9,115 +9,119 @@ const DEFAULT_WEB_URL = "https://rubcc95.github.io/wol-remote";
 const params = new URLSearchParams(location.search);
 const WORKER_URL = (params.get("worker") || DEFAULT_WORKER_URL).replace(/\/+$/, "");
 
-let enviadaEn = null;
-let temporizador;
-let qrMostrandoWeb = true;
-let ultimoDeepLink = "";
-let ultimaWebUrl = "";
+let wakeSentAt = null;
+let pollTimer;
+let qrShowingWeb = true;
+let lastDeepLink = "";
+let lastWebUrl = "";
 
-function hace(s) {
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h`;
-  return `${Math.floor(s / 86400)} días`;
+function formatAgo(s) {
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
 }
 
-async function pedir(ruta, method = "GET") {
-  const r = await fetch(`${WORKER_URL}${ruta}`, {
+async function apiFetch(path, method = "GET", body = undefined) {
+  const headers = { Authorization: `Bearer ${localStorage.getItem(STORAGE_KEY)}` };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const r = await fetch(`${WORKER_URL}${path}`, {
     method,
     cache: "no-store",
-    headers: { Authorization: `Bearer ${localStorage.getItem(ALMACEN)}` },
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401) {
-    localStorage.removeItem(ALMACEN);
-    mostrar("La clave no es válida. Escríbela otra vez.");
-    throw new Error("clave");
+    localStorage.removeItem(STORAGE_KEY);
+    showView("Invalid key. Please enter it again.");
+    throw new Error("unauthorized");
   }
-  if (!r.ok) throw new Error(`estado ${r.status}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
 
-function mostrar(aviso) {
-  const vinculado = localStorage.getItem(ALMACEN) !== null;
-  $("panel").hidden = !vinculado;
-  $("vincular").hidden = vinculado;
-  if (!vinculado) {
-    $("admin-acciones").hidden = true;
-    $("resultado").hidden = true;
+function showView(notice) {
+  const paired = localStorage.getItem(STORAGE_KEY) !== null;
+  $("panel").hidden = !paired;
+  $("pair-form").hidden = paired;
+  if (!paired) {
+    $("admin-actions").hidden = true;
+    $("result").hidden = true;
   }
-  if (aviso) $("vincular-texto").textContent = aviso;
+  if (notice) $("pair-text").textContent = notice;
 }
 
-function pintarPi(visto) {
-  const conectada = visto !== null && visto <= PI_CONECTADA;
-  $("punto").className = conectada ? "bien" : "mal";
-  $("pi-texto").textContent =
-    visto === null
-      ? "Aún sin conexión"
-      : conectada
-        ? `Escuchando (hace ${hace(visto)})`
-        : `Sin conexión desde hace ${hace(visto)}`;
+function renderPi(seen) {
+  const online = seen !== null && seen <= PI_ONLINE_SEC;
+  $("pi-dot").className = online ? "ok" : "bad";
+  $("pi-text").textContent =
+    seen === null
+      ? "No heartbeat yet"
+      : online
+        ? `Listening (${formatAgo(seen)} ago)`
+        : `Offline (last seen ${formatAgo(seen)} ago)`;
 }
 
-function pintarPc(pcOnline, pcVisto) {
-  if (pcVisto === null || pcVisto === undefined) {
-    $("pc-estado").hidden = true;
+function renderPc(pcOnline, pcSeen) {
+  if (pcSeen === null || pcSeen === undefined) {
+    $("pc-status").hidden = true;
     return;
   }
-  $("pc-estado").hidden = false;
-  $("pc-punto").className = pcOnline ? "bien" : "mal";
-  $("pc-texto").textContent = pcOnline
-    ? `PC en línea (hace ${hace(pcVisto)})`
-    : `PC sin señal desde hace ${hace(pcVisto)}`;
+  $("pc-status").hidden = false;
+  $("pc-dot").className = pcOnline ? "ok" : "bad";
+  $("pc-text").textContent = pcOnline
+    ? `PC online (${formatAgo(pcSeen)} ago)`
+    : `PC offline (last seen ${formatAgo(pcSeen)} ago)`;
 }
 
-async function actualizar() {
-  clearTimeout(temporizador);
-  if (document.hidden || localStorage.getItem(ALMACEN) === null) return;
+async function refresh() {
+  clearTimeout(pollTimer);
+  if (document.hidden || localStorage.getItem(STORAGE_KEY) === null) return;
   try {
-    const { visto, recogida, pc_visto: pcVisto, pc_online: pcOnline, admin } = await pedir("/estado");
-    pintarPi(visto);
-    pintarPc(pcOnline, pcVisto);
-    $("admin-acciones").hidden = !admin;
+    const { seen, picked_up: pickedUp, pc_seen: pcSeen, pc_online: pcOnline, admin } =
+      await apiFetch("/status");
+    renderPi(seen);
+    renderPc(pcOnline, pcSeen);
+    $("admin-actions").hidden = !admin;
 
-    if (pcOnline && enviadaEn !== null) {
-      enviadaEn = null;
-      $("mensaje").textContent = "PC en línea.";
-    } else if (enviadaEn !== null) {
-      if (recogida) {
-        enviadaEn = null;
-        $("mensaje").textContent = "El PC está encendiendo.";
-      } else if (Date.now() - enviadaEn > ESPERA_PI) {
-        $("mensaje").textContent = "Está tardando más de lo normal. Esperando respuesta…";
+    if (pcOnline && wakeSentAt !== null) {
+      wakeSentAt = null;
+      $("message").textContent = "PC is online.";
+    } else if (wakeSentAt !== null) {
+      if (pickedUp) {
+        wakeSentAt = null;
+        $("message").textContent = "PC is booting.";
+      } else if (Date.now() - wakeSentAt > PI_WAIT_MS) {
+        $("message").textContent = "Taking longer than usual. Waiting for response…";
       }
     }
   } catch (e) {
-    if (e.message === "clave") return;
-    $("punto").className = "mal";
-    $("pi-texto").textContent = "No se puede consultar el estado";
+    if (e.message === "unauthorized") return;
+    $("pi-dot").className = "bad";
+    $("pi-text").textContent = "Unable to check status";
   }
-  clearTimeout(temporizador);
-  temporizador = setTimeout(actualizar, enviadaEn === null ? 10_000 : 3_000);
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(refresh, wakeSentAt === null ? 10_000 : 3_000);
 }
 
-async function accionPrincipal() {
-  $("encender").disabled = true;
-  $("mensaje").textContent = "Enviando…";
+async function sendWake() {
+  $("wake").disabled = true;
+  $("message").textContent = "Sending…";
   try {
-    await pedir("/wake", "POST");
-    enviadaEn = Date.now();
-    $("mensaje").textContent = "Orden enviada. Esperando respuesta…";
+    await apiFetch("/wake", "POST");
+    wakeSentAt = Date.now();
+    $("message").textContent = "Wake order sent. Waiting for response…";
   } catch (e) {
-    if (e.message !== "clave") $("mensaje").textContent = "No se ha podido enviar. Prueba otra vez.";
+    if (e.message !== "unauthorized") $("message").textContent = "Failed to send. Please try again.";
   } finally {
-    $("encender").disabled = false;
+    $("wake").disabled = false;
   }
-  actualizar();
+  refresh();
 }
 
-function pintarQr() {
-  const target = qrMostrandoWeb ? ultimaWebUrl : ultimoDeepLink;
+function renderQr() {
+  const target = qrShowingWeb ? lastWebUrl : lastDeepLink;
   if (!target || typeof qrcode !== "function") return;
   try {
     const qr = qrcode(0, "M");
@@ -127,169 +131,173 @@ function pintarQr() {
       cellSize: 4,
       margin: 8,
       scalable: true,
-      alt: { text: qrMostrandoWeb ? "QR URL web" : "QR deep link Android" },
+      alt: { text: qrShowingWeb ? "Web URL QR" : "Android deep link QR" },
     });
   } catch {
-    $("qr-wrap").textContent = "No se pudo generar el QR.";
+    $("qr-wrap").textContent = "Failed to generate QR code.";
   }
-  $("btn-qr-web").classList.toggle("activo", qrMostrandoWeb);
-  $("btn-qr-web").classList.toggle("inactivo", !qrMostrandoWeb);
-  $("btn-qr-deep").classList.toggle("activo", !qrMostrandoWeb);
-  $("btn-qr-deep").classList.toggle("inactivo", qrMostrandoWeb);
+  $("btn-qr-web").classList.toggle("active", qrShowingWeb);
+  $("btn-qr-web").classList.toggle("inactive", !qrShowingWeb);
+  $("btn-qr-deep").classList.toggle("active", !qrShowingWeb);
+  $("btn-qr-deep").classList.toggle("inactive", qrShowingWeb);
 }
 
-function mostrarEnlaces(deepLink, webUrl, mostrarWeb = true) {
-  ultimoDeepLink = deepLink;
-  ultimaWebUrl = webUrl;
-  qrMostrandoWeb = mostrarWeb;
-  $("resultado").hidden = false;
-  $("resultado-deeplink").value = deepLink;
-  $("resultado-web").value = webUrl;
-  $("btn-copiar-deeplink").textContent = "Copiar deep link";
-  $("btn-copiar-web").textContent = "Copiar URL web";
-  pintarQr();
+function showLinks(deepLink, webUrl, showWeb = true) {
+  lastDeepLink = deepLink;
+  lastWebUrl = webUrl;
+  qrShowingWeb = showWeb;
+  $("result").hidden = false;
+  $("result-deeplink").value = deepLink;
+  $("result-web").value = webUrl;
+  $("btn-copy-deeplink").textContent = "Copy deep link";
+  $("btn-copy-web").textContent = "Copy web URL";
+  renderQr();
 }
 
-async function crearInvitacion() {
-  $("btn-invitar").disabled = true;
+async function createInvite() {
+  $("btn-invite").disabled = true;
   try {
-    const { codigo } = await pedir("/invitar", "POST");
-    const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(codigo)}`;
-    const webUrl = `${DEFAULT_WEB_URL}/#invitar=${encodeURIComponent(codigo)}`;
-    mostrarEnlaces(deepLink, webUrl, true);
+    const { code } = await apiFetch("/invite", "POST");
+    const encUrl = encodeURIComponent(WORKER_URL);
+    const encCode = encodeURIComponent(code);
+    const deepLink = `wolremote://pair?url=${encUrl}&code=${encCode}`;
+    const webUrl = `${DEFAULT_WEB_URL}/?worker=${encUrl}#invite=${encCode}`;
+    showLinks(deepLink, webUrl, true);
   } catch (e) {
-    if (e.message !== "clave") $("mensaje").textContent = "No se ha podido crear la invitación.";
+    if (e.message !== "unauthorized") $("message").textContent = "Failed to create invite.";
   } finally {
-    $("btn-invitar").disabled = false;
+    $("btn-invite").disabled = false;
   }
 }
 
-function mostrarAccesoAdmin() {
-  const token = localStorage.getItem(ALMACEN);
+function showAdminAccess() {
+  const token = localStorage.getItem(STORAGE_KEY);
   if (!token) return;
-  const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(token)}&admin=1`;
-  const webUrl = `${DEFAULT_WEB_URL}/#${encodeURIComponent(token)}`;
-  mostrarEnlaces(deepLink, webUrl, false);
-  $("mensaje").textContent = "Enlace con acceso de administrador: no lo compartas con terceros.";
+  const encUrl = encodeURIComponent(WORKER_URL);
+  const encToken = encodeURIComponent(token);
+  const deepLink = `wolremote://pair?url=${encUrl}&code=${encToken}&admin=1`;
+  const webUrl = `${DEFAULT_WEB_URL}/?worker=${encUrl}#${encToken}`;
+  showLinks(deepLink, webUrl, false);
+  $("message").textContent = "Admin access link: do not share it with third parties.";
 }
 
-async function copiarCampo(textareaId, buttonId, defaultText) {
+async function copyField(textareaId, buttonId, defaultText) {
   const el = $(textareaId);
   try {
     await navigator.clipboard.writeText(el.value);
-    $(buttonId).textContent = "Copiado";
+    $(buttonId).textContent = "Copied";
     setTimeout(() => ($(buttonId).textContent = defaultText), 2000);
   } catch {
     el.select();
-    $(buttonId).textContent = "Selecciona y copia";
+    $(buttonId).textContent = "Select and copy";
   }
 }
 
-function visible() {
-  return new Promise((listo) => {
-    const mirar = () => {
+function waitUntilVisible() {
+  return new Promise((resolve) => {
+    const check = () => {
       if (document.prerendering || document.visibilityState !== "visible") return;
-      document.removeEventListener("visibilitychange", mirar);
-      document.removeEventListener("prerenderingchange", mirar);
-      listo();
+      document.removeEventListener("visibilitychange", check);
+      document.removeEventListener("prerenderingchange", check);
+      resolve();
     };
-    document.addEventListener("visibilitychange", mirar);
-    document.addEventListener("prerenderingchange", mirar);
-    mirar();
+    document.addEventListener("visibilitychange", check);
+    document.addEventListener("prerenderingchange", check);
+    check();
   });
 }
 
-async function canjear(codigo) {
-  const r = await fetch(`${WORKER_URL}/canjear`, {
+async function redeemCode(code) {
+  const r = await fetch(`${WORKER_URL}/redeem`, {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ codigo }),
+    body: JSON.stringify({ code }),
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401 || r.status === 400) {
-    return { ok: false, invalido: true };
+    return { ok: false, invalid: true };
   }
   if (!r.ok) {
-    return { ok: false, invalido: false };
+    return { ok: false, invalid: false };
   }
-  const { clave } = await r.json();
-  localStorage.setItem(ALMACEN, clave);
+  const { token } = await r.json();
+  localStorage.setItem(STORAGE_KEY, token);
   return { ok: true };
 }
 
-async function entrar() {
-  await visible();
-  const fragmento = location.hash.slice(1).trim();
+async function boot() {
+  await waitUntilVisible();
+  const fragment = location.hash.slice(1).trim();
   if (location.hash) {
     history.replaceState(null, "", location.pathname + location.search);
   }
 
-  let recienVinculado = false;
-  if (fragmento.startsWith("invitar=") || fragmento.startsWith("invite=")) {
-    const codigo = decodeURIComponent(fragmento.slice(fragmento.indexOf("=") + 1));
-    if (codigo) {
-      const res = await canjear(codigo);
+  let justPaired = false;
+  if (fragment.startsWith("invite=") || fragment.startsWith("invitar=")) {
+    const code = decodeURIComponent(fragment.slice(fragment.indexOf("=") + 1));
+    if (code) {
+      const res = await redeemCode(code);
       if (res.ok) {
-        recienVinculado = true;
-      } else if (localStorage.getItem(ALMACEN) === null) {
-        mostrar(
-          res.invalido
-            ? "Este código de vinculación ya se ha usado o no es válido."
-            : "No se ha podido canjear el código. Prueba otra vez.",
+        justPaired = true;
+      } else if (localStorage.getItem(STORAGE_KEY) === null) {
+        showView(
+          res.invalid
+            ? "This invite code has already been used or is invalid."
+            : "Failed to redeem invite code. Please try again.",
         );
         return;
       }
     }
-  } else if (fragmento) {
-    const raw = decodeURIComponent(fragmento);
-    const res = await canjear(raw);
+  } else if (fragment) {
+    const raw = decodeURIComponent(fragment);
+    const res = await redeemCode(raw);
     if (res.ok) {
-      recienVinculado = true;
-    } else if (res.invalido) {
-      localStorage.setItem(ALMACEN, raw);
-      recienVinculado = true;
-    } else if (localStorage.getItem(ALMACEN) === null) {
-      mostrar("No se ha podido conectar con el Worker. Prueba otra vez.");
+      justPaired = true;
+    } else if (res.invalid) {
+      localStorage.setItem(STORAGE_KEY, raw);
+      justPaired = true;
+    } else if (localStorage.getItem(STORAGE_KEY) === null) {
+      showView("Unable to connect to Worker. Please try again.");
       return;
     }
   }
 
-  mostrar();
-  if (localStorage.getItem(ALMACEN) === null) return;
-  if (recienVinculado) $("mensaje").textContent = "Dispositivo vinculado.";
-  actualizar();
+  showView();
+  if (localStorage.getItem(STORAGE_KEY) === null) return;
+  if (justPaired) $("message").textContent = "Device paired.";
+  refresh();
 }
 
-$("encender").addEventListener("click", accionPrincipal);
-$("btn-invitar").addEventListener("click", crearInvitacion);
-$("btn-admin-acceso").addEventListener("click", mostrarAccesoAdmin);
+$("wake").addEventListener("click", sendWake);
+$("btn-invite").addEventListener("click", createInvite);
+$("btn-admin-access").addEventListener("click", showAdminAccess);
 $("btn-qr-web").addEventListener("click", () => {
-  qrMostrandoWeb = true;
-  pintarQr();
+  qrShowingWeb = true;
+  renderQr();
 });
 $("btn-qr-deep").addEventListener("click", () => {
-  qrMostrandoWeb = false;
-  pintarQr();
+  qrShowingWeb = false;
+  renderQr();
 });
-$("btn-copiar-deeplink").addEventListener("click", () =>
-  copiarCampo("resultado-deeplink", "btn-copiar-deeplink", "Copiar deep link"),
+$("btn-copy-deeplink").addEventListener("click", () =>
+  copyField("result-deeplink", "btn-copy-deeplink", "Copy deep link"),
 );
-$("btn-copiar-web").addEventListener("click", () =>
-  copiarCampo("resultado-web", "btn-copiar-web", "Copiar URL web"),
+$("btn-copy-web").addEventListener("click", () =>
+  copyField("result-web", "btn-copy-web", "Copy web URL"),
 );
-$("vincular").addEventListener("submit", async (e) => {
+$("pair-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const raw = $("clave").value.trim();
-  $("clave").value = "";
+  const raw = $("key-input").value.trim();
+  $("key-input").value = "";
   if (!raw) return;
-  const res = await canjear(raw);
-  if (!res.ok && res.invalido) {
-    localStorage.setItem(ALMACEN, raw);
+  const res = await redeemCode(raw);
+  if (!res.ok && res.invalid) {
+    localStorage.setItem(STORAGE_KEY, raw);
   }
-  mostrar();
-  actualizar();
+  showView();
+  refresh();
 });
-document.addEventListener("visibilitychange", actualizar);
-window.addEventListener("hashchange", entrar);
-entrar();
+document.addEventListener("visibilitychange", refresh);
+window.addEventListener("hashchange", boot);
+boot();

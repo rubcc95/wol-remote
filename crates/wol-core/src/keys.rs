@@ -29,7 +29,7 @@ impl WgKeypair {
     pub fn decode_secret(private_b64: &str) -> Result<StaticSecret> {
         let bytes = STANDARD
             .decode(private_b64.trim())
-            .context("clave privada WireGuard en base64 no válida")?;
+            .context("invalid base64 WireGuard private key")?;
         let arr: [u8; 32] = bytes
             .try_into()
             .map_err(|_| anyhow::anyhow!("la clave WireGuard debe tener 32 bytes"))?;
@@ -39,10 +39,10 @@ impl WgKeypair {
     pub fn decode_public(public_b64: &str) -> Result<PublicKey> {
         let bytes = STANDARD
             .decode(public_b64.trim())
-            .context("clave pública WireGuard en base64 no válida")?;
+            .context("invalid base64 WireGuard public key")?;
         let arr: [u8; 32] = bytes
             .try_into()
-            .map_err(|_| anyhow::anyhow!("la clave pública WireGuard debe tener 32 bytes"))?;
+            .map_err(|_| anyhow::anyhow!("WireGuard public key must be 32 bytes"))?;
         Ok(PublicKey::from(arr))
     }
 }
@@ -59,7 +59,7 @@ impl SshKeypair {
             .to_string();
         let public_openssh = pub_key
             .to_openssh()
-            .context("error serializando clave pública SSH")?;
+            .context("failed to serialize SSH public key")?;
         Ok(Self {
             private_openssh,
             public_openssh,

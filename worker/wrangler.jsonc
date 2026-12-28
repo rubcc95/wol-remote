@@ -7,7 +7,7 @@
   "preview_urls": false,
   "send_metrics": false,
   "d1_databases": [
-    // desplegar.sh pone aquí el identificador real
+    // tools/setup.sh writes the real D1 database ID here
     { "binding": "DB", "database_name": "wol", "database_id": "9ccb5198-b9b2-4336-befe-64aafe27ab6a" }
   ]
 }

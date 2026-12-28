@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Consulta el Worker cada pocos segundos y enciende el PC cuando cambia el seq."""
+"""Polls the Worker every few seconds and wakes the PC when seq changes."""
 
 import http.client
 import json
@@ -10,124 +10,124 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-INTERVALO = 10  # segundos entre consultas
-ESPERA_MAX = 60  # entre reintentos cuando falla la red
-CADUCA = 600  # una orden más vieja no enciende el PC
+INTERVAL = 10  # seconds between polls
+MAX_BACKOFF = 60  # max seconds between retries on network failure
+MAX_AGE = 600  # orders older than this do not wake the PC
 TIMEOUT = 15
 
 
-def avisar(texto):
-    print(texto, flush=True)
+def log(text):
+    print(text, flush=True)
 
 
-def decidir(guardado, seq, edad):
-    if guardado is None:
-        return "primera"
-    if seq == guardado:
-        return "igual"
-    return "caducada" if edad > CADUCA else "encender"
+def decide(saved, seq, age):
+    if saved is None:
+        return "initial"
+    if seq == saved:
+        return "same"
+    return "expired" if age > MAX_AGE else "wake"
 
 
-def paquete(mac):
-    octetos = bytes.fromhex(mac.replace(":", "").replace("-", ""))
-    if len(octetos) != 6:
-        raise ValueError(f"MAC no válida: {mac}")
-    return b"\xff" * 6 + octetos * 16
+def magic_packet(mac):
+    octets = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+    if len(octets) != 6:
+        raise ValueError(f"Invalid MAC address: {mac}")
+    return b"\xff" * 6 + octets * 16
 
 
-def despertar(mac, veces=5, pausa=1):
-    datos = paquete(mac)
+def send_wake(mac, count=5, delay=1):
+    data = magic_packet(mac)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for i in range(veces):
+        for i in range(count):
             if i:
-                time.sleep(pausa)
-            s.sendto(datos, ("255.255.255.255", 9))
+                time.sleep(delay)
+            s.sendto(data, ("255.255.255.255", 9))
 
 
 class Worker:
-    """Reutiliza la conexión: abrir una con HTTPS le cuesta bastante a una Pi 1."""
+    """Reuses the HTTPS connection: TLS handshakes are expensive on a Pi 1."""
 
-    def __init__(self, url, clave):
-        partes = urlsplit(url)
-        tipo = http.client.HTTPSConnection if partes.scheme == "https" else http.client.HTTPConnection
-        self.con = tipo(partes.hostname, partes.port, timeout=TIMEOUT)
-        self.cabeceras = {"Authorization": f"Bearer {clave}", "User-Agent": "wol-pi"}
+    def __init__(self, url, key):
+        parts = urlsplit(url)
+        conn_type = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+        self.conn = conn_type(parts.hostname, parts.port, timeout=TIMEOUT)
+        self.headers = {"Authorization": f"Bearer {key}", "User-Agent": "wol-pi"}
 
-    def _pedir(self):
-        self.con.request("GET", "/seq", headers=self.cabeceras)
-        respuesta = self.con.getresponse()
-        cuerpo = respuesta.read()
-        if respuesta.status != 200:
-            raise ValueError(f"el Worker responde {respuesta.status}")
-        datos = json.loads(cuerpo)
-        return str(datos["seq"]), int(datos["edad"])
+    def _fetch(self):
+        self.conn.request("GET", "/seq", headers=self.headers)
+        resp = self.conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise ValueError(f"Worker returned HTTP {resp.status}")
+        data = json.loads(body)
+        return str(data["seq"]), int(data["edad"])
 
     def seq(self):
-        reutilizada = self.con.sock is not None
+        reused = self.conn.sock is not None
         try:
-            return self._pedir()
+            return self._fetch()
         except (OSError, http.client.HTTPException):
-            self.con.close()
-            if not reutilizada:
+            self.conn.close()
+            if not reused:
                 raise
-            # El otro lado había cerrado la conexión: se abre otra.
-            return self._pedir()
+            # Peer closed the keep-alive connection: retry once on a fresh socket.
+            return self._fetch()
 
 
-def leer(archivo):
+def read_seq(path):
     try:
-        return archivo.read_text().strip() or None
+        return path.read_text().strip() or None
     except FileNotFoundError:
         return None
 
 
-def guardar(archivo, seq):
-    """Escritura completa o ninguna, por si se va la luz."""
-    temporal = archivo.with_suffix(".tmp")
-    with open(temporal, "w") as f:
+def write_seq(path, seq):
+    """Atomic write so a power cut cannot corrupt the state file."""
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w") as f:
         f.write(seq)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(temporal, archivo)
+    os.replace(tmp, path)
 
 
-def paso(worker, archivo, mac):
-    seq, edad = worker.seq()
-    accion = decidir(leer(archivo), seq, edad)
-    if accion == "igual":
+def step(worker, path, mac):
+    seq, age = worker.seq()
+    action = decide(read_seq(path), seq, age)
+    if action == "same":
         return
-    if accion == "encender":
-        despertar(mac)
-        avisar("Orden de encendido enviada al PC")
-    elif accion == "caducada":
-        avisar(f"Orden ignorada: es de hace {edad} s")
+    if action == "wake":
+        send_wake(mac)
+        log("Wake packet sent to PC")
+    elif action == "expired":
+        log(f"Ignored stale wake order ({age}s old)")
     else:
-        avisar("Primera consulta: queda preparada")
-    guardar(archivo, seq)
+        log("Initial poll complete")
+    write_seq(path, seq)
 
 
 def main():
     config = json.loads(Path(sys.argv[1]).read_text())
-    archivo = Path(os.environ["STATE_DIRECTORY"]) / "seq"
-    paquete(config["mac"])  # falla al arrancar si la MAC está mal
-    worker = Worker(config["url"], config["clave"])
-    espera, fallando = INTERVALO, False
-    avisar("En marcha")
+    path = Path(os.environ["STATE_DIRECTORY"]) / "seq"
+    magic_packet(config["mac"])  # fail fast on invalid MAC
+    worker = Worker(config["url"], config.get("key") or config["clave"])
+    delay, failing = INTERVAL, False
+    log("Started")
     while True:
         try:
-            paso(worker, archivo, config["mac"])
-            if fallando:
-                avisar("Conexión recuperada")
-            espera, fallando = INTERVALO, False
+            step(worker, path, config["mac"])
+            if failing:
+                log("Connection restored")
+            delay, failing = INTERVAL, False
         except (OSError, http.client.HTTPException, ValueError, KeyError) as e:
-            worker.con.close()
-            if fallando:
-                espera = min(espera * 2, ESPERA_MAX)
+            worker.conn.close()
+            if failing:
+                delay = min(delay * 2, MAX_BACKOFF)
             else:
-                avisar(f"Fallo, se reintenta: {e!r}")
-            fallando = True
-        time.sleep(espera)
+                log(f"Error, retrying: {e!r}")
+            failing = True
+        time.sleep(delay)
 
 
 if __name__ == "__main__":

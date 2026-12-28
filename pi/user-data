@@ -8,4 +8,4 @@ users:
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys:
-      - "@CLAVE_SSH@"
+      - "@SSH_KEY@"

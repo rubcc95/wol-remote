@@ -83,17 +83,19 @@ object PairingParser {
         return PairingInput(workerUrl = null, codeOrKey = trimmed, explicitInvite = false)
     }
 
-    fun buildInviteLinks(@Suppress("UNUSED_PARAMETER") workerUrl: String, codigo: String): InviteLinks {
+    fun buildInviteLinks(workerUrl: String, codigo: String): InviteLinks {
+        val encodedUrl = URLEncoder.encode(workerUrl.trim().trimEnd('/'), Charsets.UTF_8.name())
         val encodedCode = URLEncoder.encode(codigo, Charsets.UTF_8.name())
-        val webUrl = "${AppPrefs.DEFAULT_WEB_URL}/#invitar=$encodedCode"
-        val deepLink = "wolremote://vincular?codigo=$encodedCode"
+        val webUrl = "${AppPrefs.DEFAULT_WEB_URL}/?worker=$encodedUrl#invite=$encodedCode"
+        val deepLink = "wolremote://pair?url=$encodedUrl&code=$encodedCode"
         return InviteLinks(webUrl = webUrl, deepLink = deepLink)
     }
 
-    fun buildAdminLinks(adminToken: String): InviteLinks {
+    fun buildAdminLinks(workerUrl: String, adminToken: String): InviteLinks {
+        val encodedUrl = URLEncoder.encode(workerUrl.trim().trimEnd('/'), Charsets.UTF_8.name())
         val encodedToken = URLEncoder.encode(adminToken, Charsets.UTF_8.name())
-        val webUrl = "${AppPrefs.DEFAULT_WEB_URL}/#$encodedToken"
-        val deepLink = "wolremote://vincular?codigo=$encodedToken&admin=1"
+        val webUrl = "${AppPrefs.DEFAULT_WEB_URL}/?worker=$encodedUrl#$encodedToken"
+        val deepLink = "wolremote://pair?url=$encodedUrl&code=$encodedToken&admin=1"
         return InviteLinks(webUrl = webUrl, deepLink = deepLink)
     }
 

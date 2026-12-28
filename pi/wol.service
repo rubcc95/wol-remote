@@ -1,5 +1,5 @@
 [Unit]
-Description=Enciende el PC cuando lo pide el Worker
+Description=Wakes the PC when requested by the Worker
 Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0

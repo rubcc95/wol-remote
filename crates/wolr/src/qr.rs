@@ -1,14 +1,14 @@
-//! Renderiza códigos QR en terminal usando caracteres de medio bloque Unicode/ANSI
-//! (equivalente a `qrencode -t ANSIUTF8`, sin depender de binarios externos).
+//! Renders QR codes in the terminal using Unicode/ANSI half-block characters
+//! (equivalent to `qrencode -t ANSIUTF8`, with no external binaries required).
 
 use anyhow::{Context, Result};
 use qrcode::{Color, QrCode};
 
 const QUIET_ZONE: usize = 2;
 
-/// Devuelve un string con el QR listo para imprimir en terminal (negro sobre fondo blanco).
+/// Returns a string containing the QR code ready to print to a terminal (black on white).
 pub fn render_terminal_qr(data: &str) -> Result<String> {
-    let code = QrCode::new(data.as_bytes()).context("no se pudo generar el código QR")?;
+    let code = QrCode::new(data.as_bytes()).context("failed to generate QR code")?;
     let width = code.width();
     let colors = code.to_colors();
 
@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn renders_non_empty_ansi_qr() {
-        let qr = render_terminal_qr("https://rubcc95.github.io/wol-remote/#invitar=test123").unwrap();
+        let qr = render_terminal_qr("https://rubcc95.github.io/wol-remote/#invite=test123").unwrap();
         assert!(qr.contains('█') || qr.contains('▀') || qr.contains('▄'));
         assert!(qr.contains("\x1b[30;47m"));
         assert!(qr.contains("\x1b[0m\n"));

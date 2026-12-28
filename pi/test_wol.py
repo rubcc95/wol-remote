@@ -8,46 +8,46 @@ import wol
 MAC = "70:85:c2:fc:ed:7a"
 
 
-class Pruebas(unittest.TestCase):
+class WolTests(unittest.TestCase):
     def setUp(self):
-        carpeta = tempfile.TemporaryDirectory()
-        self.addCleanup(carpeta.cleanup)
-        self.archivo = Path(carpeta.name) / "seq"
-        parche = mock.patch.object(wol, "despertar")
-        self.despertar = parche.start()
-        self.addCleanup(parche.stop)
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.state_file = Path(tmpdir.name) / "seq"
+        patcher = mock.patch.object(wol, "send_wake")
+        self.send_wake = patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def paso(self, seq, edad=0):
-        self.despertar.reset_mock()
-        wol.paso(mock.Mock(seq=lambda: (seq, edad)), self.archivo, MAC)
-        return self.despertar.called
+    def step(self, seq, age=0):
+        self.send_wake.reset_mock()
+        wol.step(mock.Mock(seq=lambda: (seq, age)), self.state_file, MAC)
+        return self.send_wake.called
 
-    def test_solo_enciende_cuando_cambia(self):
-        self.assertFalse(self.paso("a"))
-        self.assertFalse(self.paso("a"))
-        self.assertTrue(self.paso("b"))
-        self.assertFalse(self.paso("b"))
-        self.assertTrue(self.paso("c"))
+    def test_wakes_only_on_change(self):
+        self.assertFalse(self.step("a"))
+        self.assertFalse(self.step("a"))
+        self.assertTrue(self.step("b"))
+        self.assertFalse(self.step("b"))
+        self.assertTrue(self.step("c"))
 
-    def test_orden_vieja_se_guarda_sin_encender(self):
-        self.paso("a")
-        self.assertFalse(self.paso("b", wol.CADUCA + 1))
-        self.assertFalse(self.paso("b"))
+    def test_stale_order_is_saved_without_waking(self):
+        self.step("a")
+        self.assertFalse(self.step("b", wol.MAX_AGE + 1))
+        self.assertFalse(self.step("b"))
 
-    def test_si_no_puede_enviar_lo_reintenta(self):
-        self.paso("a")
-        self.despertar.side_effect = OSError
+    def test_retries_when_send_fails(self):
+        self.step("a")
+        self.send_wake.side_effect = OSError
         with self.assertRaises(OSError):
-            self.paso("b")
-        self.despertar.side_effect = None
-        self.assertTrue(self.paso("b"))
+            self.step("b")
+        self.send_wake.side_effect = None
+        self.assertTrue(self.step("b"))
 
-    def test_paquete(self):
-        p = wol.paquete(MAC)
-        self.assertEqual(len(p), 102)
-        self.assertEqual(p[:12], b"\xff" * 6 + bytes.fromhex("7085c2fced7a"))
+    def test_magic_packet(self):
+        pkt = wol.magic_packet(MAC)
+        self.assertEqual(len(pkt), 102)
+        self.assertEqual(pkt[:12], b"\xff" * 6 + bytes.fromhex("7085c2fced7a"))
         with self.assertRaises(ValueError):
-            wol.paquete("70:85")
+            wol.magic_packet("70:85")
 
 
 if __name__ == "__main__":

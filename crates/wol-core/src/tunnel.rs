@@ -11,7 +11,7 @@ pub struct TunnelStats {
     pub handshakes: u64,
 }
 
-/// Sesión WireGuard en userspace basada en `boringtun::noise::Tunn`.
+/// Userspace WireGuard session backed by `boringtun::noise::Tunn`.
 ///
 /// Sirve tanto para escritorio como para Android `VpnService` (puente JNI/Kotlin):
 /// - `encapsulate_ip(packet)` transforma un paquete IP saliente del TUN en datagrama UDP WireGuard.

@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,14 +24,14 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Actividad principal nativa en Kotlin puro (Views/XML ligeras, sin Rune UI).
+ * Minimal pure Kotlin Android activity (Views/XML, no Rune).
  *
- * Funcionalidades:
- * - Vinculación por deep link (`wolremote://vincular?url=...&codigo=...`), URL web o clave maestra.
- * - Estado en tiempo real de Raspberry Pi y PC + botón Encender (`POST /wake`).
- * - Invitar (solo admin): `POST /invitar`, QR Bitmap real (ZXing) y ambos enlaces con Copiar/Compartir.
- * - Apagar (PC online): ejecuta `shutdown -t 0` directamente por SSH (no pasa por el Worker).
- * - Terminal SSH integrada con JSch + configuración/generación/vinculación de claves SSH.
+ * Loads the tiny `boringtun` JNI library (`libwol_app.so`) inside
+ * [WolVpnService] so the app works just like bare `wolr`:
+ * - Tap Connect: wakes PC if offline -> auto-pairs WG+SSH keys -> starts WireGuard VPN -> opens SSH.
+ * - Invite / Admin access (admin only): QR code + Web & Android links.
+ * - Shutdown (PC online): runs `shutdown -t 0` directly over SSH.
+ * - Built-in SSH terminal powered by JSch over the integrated WireGuard tunnel.
  */
 class MainActivity : Activity() {
 
@@ -38,7 +39,7 @@ class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newCachedThreadPool()
 
-    // Views — cabecera y secciones
+    // Views — header and sections
     private lateinit var btnLogout: Button
     private lateinit var sectionLogin: LinearLayout
     private lateinit var sectionPanel: LinearLayout
@@ -49,7 +50,7 @@ class MainActivity : Activity() {
     private lateinit var etLoginInput: EditText
     private lateinit var btnLogin: Button
 
-    // Views — estado y acciones principales
+    // Views — status and main actions
     private lateinit var btnRefresh: Button
     private lateinit var dotPi: View
     private lateinit var tvPiStatus: TextView
@@ -59,7 +60,7 @@ class MainActivity : Activity() {
     private lateinit var btnWake: Button
     private lateinit var btnShutdown: Button
 
-    // Views — admin invitar
+    // Views — admin invite
     private lateinit var cardAdmin: LinearLayout
     private lateinit var btnCreateInvite: Button
     private lateinit var btnAdminAccess: Button
@@ -74,7 +75,7 @@ class MainActivity : Activity() {
     private lateinit var btnCopyDeep: Button
     private lateinit var btnShareDeep: Button
 
-    // Views — terminal SSH (configuración automática)
+    // Views — integrated SSH terminal (automatic setup + VPN)
     private lateinit var tvSshBindStatus: TextView
     private lateinit var btnQuickShutdown: Button
     private lateinit var btnQuickUptime: Button
@@ -86,14 +87,19 @@ class MainActivity : Activity() {
     private lateinit var btnRunCmd: Button
     private lateinit var btnClearTerm: Button
 
-    // Estado de UI
+    // UI state
     private var wakeSentAtMs: Long? = null
+    private var lastPcOnline: Boolean = false
+    private var vpnStarted: Boolean = false
+    private var pendingSshCommand: String? = null
     private var inviteWebUrl: String = ""
     private var inviteDeepLink: String = ""
     private var qrShowingWeb: Boolean = true
     private var isResumed: Boolean = false
     @Volatile
     private var sshAutoInProgress: Boolean = false
+    @Volatile
+    private var connectFlowInProgress: Boolean = false
     private val pollRunnable = Runnable { refreshStatus() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,6 +139,23 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
         super.onDestroy()
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN_PERMISSION) {
+            val cmd = pendingSshCommand
+            pendingSshCommand = null
+            if (resultCode == RESULT_OK) {
+                startVpnServiceNow()
+                if (!cmd.isNullOrBlank()) {
+                    mainHandler.postDelayed({ executeSshCommandDirect(cmd) }, VPN_HANDSHAKE_WAIT_MS)
+                }
+            } else {
+                appendTerminal("[vpn] Permission denied. Enable VPN to reach 10.10.0.1 over WireGuard.\n")
+                showStatusMessage("VPN permission denied.")
+            }
+        }
     }
 
     private fun bindViews() {
@@ -193,7 +216,7 @@ class MainActivity : Activity() {
 
         btnLogout.setOnClickListener { confirmLogout() }
         btnRefresh.setOnClickListener { refreshStatus() }
-        btnWake.setOnClickListener { sendWake() }
+        btnWake.setOnClickListener { connectFlow("uptime") }
         btnShutdown.setOnClickListener { confirmShutdown() }
 
         btnCreateInvite.setOnClickListener { createInvite() }
@@ -206,10 +229,10 @@ class MainActivity : Activity() {
             qrShowingWeb = false
             renderQr()
         }
-        btnCopyWeb.setOnClickListener { copyToClipboard("URL web", inviteWebUrl) }
-        btnShareWeb.setOnClickListener { shareText("Invitación Vegadeo Remote (web)", inviteWebUrl) }
-        btnCopyDeep.setOnClickListener { copyToClipboard("Deep link Android", inviteDeepLink) }
-        btnShareDeep.setOnClickListener { shareText("Invitación Vegadeo Remote (Android)", inviteDeepLink) }
+        btnCopyWeb.setOnClickListener { copyToClipboard("Web URL", inviteWebUrl) }
+        btnShareWeb.setOnClickListener { shareText("Vegadeo Remote invite (web)", inviteWebUrl) }
+        btnCopyDeep.setOnClickListener { copyToClipboard("Android deep link", inviteDeepLink) }
+        btnShareDeep.setOnClickListener { shareText("Vegadeo Remote invite (Android)", inviteDeepLink) }
 
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }
@@ -243,15 +266,26 @@ class MainActivity : Activity() {
     private fun loadPrefsIntoFields() {
         etWorkerUrl.setText(prefs.workerUrl)
         updateSshBindStatusLabel()
+        updatePrimaryButtonLabel()
+    }
+
+    private fun updatePrimaryButtonLabel() {
+        btnWake.text = when {
+            connectFlowInProgress -> "Connecting…"
+            lastPcOnline && vpnStarted -> "Connect SSH"
+            lastPcOnline -> "Connect (VPN + SSH)"
+            else -> "Wake & Connect"
+        }
     }
 
     private fun updateSshBindStatusLabel() {
         tvSshBindStatus.text = when {
-            sshAutoInProgress -> "Preparando SSH…"
-            prefs.sshBound && !prefs.sshPrivateKey.isNullOrBlank() ->
-                "SSH listo · ${prefs.wgIp ?: prefs.sshHost}"
-            prefs.admin -> "Pendiente de vincular…"
-            else -> "Solo admin"
+            sshAutoInProgress -> "Pairing WG/SSH…"
+            vpnStarted && prefs.sshBound -> "VPN active · ${prefs.wgIp ?: prefs.sshHost}"
+            prefs.sshBound && prefs.hasTunnelConfig() -> "Ready · ${prefs.wgIp ?: prefs.sshHost}"
+            prefs.sshBound && !prefs.sshPrivateKey.isNullOrBlank() -> "SSH ready · ${prefs.wgIp ?: prefs.sshHost}"
+            prefs.admin -> "Pending auto-pair…"
+            else -> "Admin only"
         }
     }
 
@@ -267,10 +301,9 @@ class MainActivity : Activity() {
         val data = intent?.data ?: return
         if (data.scheme != "wolremote") return
         val parsed = PairingParser.parse(data.toString()) ?: run {
-            toast("Enlace de vinculación no válido")
+            toast("Invalid pairing link")
             return
         }
-        // Consumir el intent para no re-procesarlo en recreaciones
         intent.data = null
         if (!parsed.workerUrl.isNullOrBlank()) {
             prefs.workerUrl = parsed.workerUrl
@@ -283,14 +316,14 @@ class MainActivity : Activity() {
         val workerInput = etWorkerUrl.text.toString().trim()
         val raw = etLoginInput.text.toString().trim()
         if (raw.isEmpty()) {
-            tvLoginMessage.text = "Introduce un código, enlace o clave."
+            tvLoginMessage.text = "Enter an invite code, link, or key."
             return
         }
         if (workerInput.isNotEmpty()) {
             prefs.workerUrl = workerInput
         }
         val parsed = PairingParser.parse(raw) ?: run {
-            tvLoginMessage.text = "No se pudo interpretar el enlace o código."
+            tvLoginMessage.text = "Could not parse link or code."
             return
         }
         if (!parsed.workerUrl.isNullOrBlank()) {
@@ -303,36 +336,36 @@ class MainActivity : Activity() {
     private fun redeemOrUseToken(parsed: PairingParser.PairingInput) {
         val workerUrl = prefs.workerUrl
         btnLogin.isEnabled = false
-        tvLoginMessage.text = "Vinculando…"
+        tvLoginMessage.text = "Pairing…"
 
         executor.execute {
-            val result = WorkerApi.canjearInvitacion(workerUrl, parsed.codeOrKey)
+            val result = WorkerApi.redeemInvite(workerUrl, parsed.codeOrKey)
             runOnUi {
                 btnLogin.isEnabled = true
                 when (result) {
-                    is WorkerApi.CanjeResult.Success -> {
+                    is WorkerApi.RedeemResult.Success -> {
                         prefs.token = result.token
-                        prefs.admin = false
+                        prefs.admin = result.admin
                         etLoginInput.setText("")
                         renderScreen()
-                        showStatusMessage("Dispositivo vinculado.")
+                        showStatusMessage("Device paired.")
                         refreshStatus()
                     }
-                    is WorkerApi.CanjeResult.InvalidCode -> {
+                    is WorkerApi.RedeemResult.InvalidCode -> {
                         if (parsed.explicitInvite) {
                             prefs.clearAuth()
                             renderScreen()
-                            tvLoginMessage.text = "Este código de invitación ya se ha usado o no es válido."
+                            tvLoginMessage.text = "This invite code has already been used or is invalid."
                         } else {
-                            // Puede ser la clave maestra de administrador o una clave permanente existente.
+                            // May be the master admin key or an existing permanent token.
                             prefs.token = parsed.codeOrKey
                             etLoginInput.setText("")
                             renderScreen()
                             refreshStatus()
                         }
                     }
-                    is WorkerApi.CanjeResult.NetworkError -> {
-                        tvLoginMessage.text = "No se pudo conectar con el Worker: ${result.message}"
+                    is WorkerApi.RedeemResult.NetworkError -> {
+                        tvLoginMessage.text = "Could not reach Worker: ${result.message}"
                     }
                 }
             }
@@ -341,10 +374,11 @@ class MainActivity : Activity() {
 
     private fun confirmLogout() {
         AlertDialog.Builder(this)
-            .setTitle("Desvincular")
-            .setMessage("¿Seguro que quieres borrar la clave guardada en este teléfono?")
-            .setPositiveButton("Salir") { _, _ ->
+            .setTitle("Log out")
+            .setMessage("Remove the saved key from this phone?")
+            .setPositiveButton("Log out") { _, _ ->
                 mainHandler.removeCallbacks(pollRunnable)
+                stopVpnService()
                 prefs.clearAuth()
                 wakeSentAtMs = null
                 inviteWebUrl = ""
@@ -353,7 +387,7 @@ class MainActivity : Activity() {
                 tvLoginMessage.text = getString(R.string.login_subtitle)
                 renderScreen()
             }
-            .setNegativeButton("Cancelar", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -364,30 +398,32 @@ class MainActivity : Activity() {
 
         executor.execute {
             try {
-                val estado = WorkerApi.getEstado(workerUrl, token)
+                val status = WorkerApi.getStatus(workerUrl, token)
                 runOnUi {
-                    prefs.admin = estado.admin
-                    cardAdmin.visibility = if (estado.admin) View.VISIBLE else View.GONE
-                    renderPiStatus(estado.visto)
-                    renderPcStatus(estado.pcOnline, estado.pcVisto)
-                    btnShutdown.visibility = if (estado.pcOnline) View.VISIBLE else View.GONE
+                    prefs.admin = status.admin
+                    lastPcOnline = status.pcOnline
+                    cardAdmin.visibility = if (status.admin) View.VISIBLE else View.GONE
+                    renderPiStatus(status.seen)
+                    renderPcStatus(status.pcOnline, status.pcSeen)
+                    btnShutdown.visibility = if (status.pcOnline) View.VISIBLE else View.GONE
+                    updatePrimaryButtonLabel()
 
-                    if (estado.admin && !prefs.sshBound) {
-                        ensureSshConfiguredAuto()
+                    if (status.admin && (!prefs.sshBound || !prefs.hasTunnelConfig())) {
+                        ensureSshConfiguredAuto(onReady = null)
                     } else {
                         updateSshBindStatusLabel()
                     }
 
                     val sentAt = wakeSentAtMs
-                    if (estado.pcOnline && sentAt != null) {
+                    if (status.pcOnline && sentAt != null) {
                         wakeSentAtMs = null
-                        showStatusMessage("PC en línea.")
+                        showStatusMessage("PC is online.")
                     } else if (sentAt != null) {
-                        if (estado.recogida) {
+                        if (status.pickedUp) {
                             wakeSentAtMs = null
-                            showStatusMessage("El PC está encendiendo.")
+                            showStatusMessage("PC is booting.")
                         } else if (System.currentTimeMillis() - sentAt > WAKE_TIMEOUT_MS) {
-                            showStatusMessage("Está tardando más de lo normal. Esperando respuesta…")
+                            showStatusMessage("Taking longer than usual. Waiting for response…")
                         }
                     }
                     scheduleNextPoll()
@@ -396,13 +432,13 @@ class MainActivity : Activity() {
                 runOnUi {
                     prefs.clearAuth()
                     wakeSentAtMs = null
-                    tvLoginMessage.text = "La clave no es válida. Introdúcela otra vez."
+                    tvLoginMessage.text = "Invalid key. Please enter it again."
                     renderScreen()
                 }
             } catch (e: Exception) {
                 runOnUi {
                     dotPi.setBackgroundResource(R.drawable.dot_offline)
-                    tvPiStatus.text = "No se puede consultar el estado (${e.message ?: "error"})"
+                    tvPiStatus.text = "Unable to check status (${e.message ?: "error"})"
                     scheduleNextPoll()
                 }
             }
@@ -415,22 +451,22 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(pollRunnable, delay)
     }
 
-    private fun renderPiStatus(visto: Long?) {
-        val online = visto != null && visto <= PI_ONLINE_SEC
+    private fun renderPiStatus(seen: Long?) {
+        val online = seen != null && seen <= PI_ONLINE_SEC
         dotPi.setBackgroundResource(if (online) R.drawable.dot_online else R.drawable.dot_offline)
         tvPiStatus.text = when {
-            visto == null -> "Raspberry Pi: aún sin conexión"
-            online -> "Raspberry Pi: escuchando (hace ${formatAgo(visto)})"
-            else -> "Raspberry Pi: sin conexión desde hace ${formatAgo(visto)}"
+            seen == null -> "Raspberry Pi: no heartbeat yet"
+            online -> "Raspberry Pi: listening (${formatAgo(seen)} ago)"
+            else -> "Raspberry Pi: offline (${formatAgo(seen)} ago)"
         }
     }
 
-    private fun renderPcStatus(pcOnline: Boolean, pcVisto: Long?) {
+    private fun renderPcStatus(pcOnline: Boolean, pcSeen: Long?) {
         dotPc.setBackgroundResource(if (pcOnline) R.drawable.dot_online else R.drawable.dot_offline)
         tvPcStatus.text = when {
-            pcVisto == null -> "PC: sin señal registrada"
-            pcOnline -> "PC: en línea (hace ${formatAgo(pcVisto)})"
-            else -> "PC: sin señal desde hace ${formatAgo(pcVisto)}"
+            pcSeen == null -> "PC: no heartbeat yet"
+            pcOnline -> "PC: online (${formatAgo(pcSeen)} ago)"
+            else -> "PC: offline (${formatAgo(pcSeen)} ago)"
         }
     }
 
@@ -439,44 +475,143 @@ class MainActivity : Activity() {
         tvStatusMessage.visibility = if (msg.isBlank()) View.GONE else View.VISIBLE
     }
 
-    private fun sendWake() {
+    /**
+     * Same one-click flow as bare `wolr`:
+     * 1. Check /status; if PC is offline, call /wake and wait until pc_online.
+     * 2. Auto-generate & register WireGuard + SSH keys if missing (/pair/create -> /pair/redeem).
+     * 3. Start the integrated boringtun VPN service (WolVpnService).
+     * 4. Run the target SSH command (default `uptime` to verify tunnel).
+     */
+    private fun connectFlow(commandAfterConnect: String) {
+        if (connectFlowInProgress) return
         val token = prefs.token ?: return
         val workerUrl = prefs.workerUrl
+        connectFlowInProgress = true
         btnWake.isEnabled = false
-        showStatusMessage("Enviando orden de encendido…")
+        updatePrimaryButtonLabel()
+        showStatusMessage("Checking PC status…")
 
         executor.execute {
             try {
-                WorkerApi.wake(workerUrl, token)
+                var status = WorkerApi.getStatus(workerUrl, token)
                 runOnUi {
+                    lastPcOnline = status.pcOnline
+                    renderPiStatus(status.seen)
+                    renderPcStatus(status.pcOnline, status.pcSeen)
+                }
+
+                if (!status.pcOnline) {
+                    runOnUi {
+                        wakeSentAtMs = System.currentTimeMillis()
+                        showStatusMessage("PC offline — sending Wake-on-LAN…")
+                    }
+                    WorkerApi.wake(workerUrl, token)
+
+                    val deadline = System.currentTimeMillis() + CONNECT_WAIT_MS
+                    while (!status.pcOnline && System.currentTimeMillis() < deadline) {
+                        val elapsed = (CONNECT_WAIT_MS - (deadline - System.currentTimeMillis())) / 1000
+                        runOnUi {
+                            showStatusMessage("Waiting for PC to boot… (${elapsed}s)")
+                        }
+                        Thread.sleep(POLL_FAST_MS)
+                        status = WorkerApi.getStatus(workerUrl, token)
+                    }
+                    if (!status.pcOnline) {
+                        throw IllegalStateException("PC did not come online within ${CONNECT_WAIT_MS / 1000}s")
+                    }
+                    runOnUi {
+                        lastPcOnline = true
+                        wakeSentAtMs = null
+                        renderPcStatus(true, status.pcSeen)
+                        btnShutdown.visibility = View.VISIBLE
+                        showStatusMessage("PC online — opening WireGuard tunnel…")
+                    }
+                }
+
+                runOnUi {
+                    connectFlowInProgress = false
                     btnWake.isEnabled = true
-                    wakeSentAtMs = System.currentTimeMillis()
-                    showStatusMessage("Orden enviada. Esperando respuesta…")
-                    refreshStatus()
+                    updatePrimaryButtonLabel()
+                    runSshCommand(commandAfterConnect)
                 }
             } catch (_: WorkerApi.UnauthorizedException) {
                 runOnUi {
+                    connectFlowInProgress = false
                     btnWake.isEnabled = true
                     prefs.clearAuth()
-                    tvLoginMessage.text = "La clave no es válida. Introdúcela otra vez."
+                    tvLoginMessage.text = "Invalid key. Please enter it again."
                     renderScreen()
                 }
             } catch (e: Exception) {
                 runOnUi {
+                    connectFlowInProgress = false
                     btnWake.isEnabled = true
-                    showStatusMessage("No se pudo enviar: ${e.message ?: "error"}")
+                    updatePrimaryButtonLabel()
+                    showStatusMessage("Connect failed: ${e.message ?: "error"}")
                 }
             }
+        }
+    }
+
+    private fun startVpnServiceNow() {
+        val priv = prefs.wgPrivateKey ?: return
+        val srvPub = prefs.serverWgPub ?: return
+        val clientIp = prefs.wgIp ?: return
+        val epIp = prefs.endpointIp ?: return
+        val epPort = prefs.endpointPort
+
+        val intent = Intent(this, WolVpnService::class.java).apply {
+            action = WolVpnService.ACTION_START
+            putExtra(WolVpnService.EXTRA_CLIENT_PRIV, priv)
+            putExtra(WolVpnService.EXTRA_SERVER_PUB, srvPub)
+            putExtra(WolVpnService.EXTRA_CLIENT_IP, clientIp)
+            putExtra(WolVpnService.EXTRA_ENDPOINT_IP, epIp)
+            putExtra(WolVpnService.EXTRA_ENDPOINT_PORT, epPort)
+        }
+        startService(intent)
+        vpnStarted = true
+        updateSshBindStatusLabel()
+        updatePrimaryButtonLabel()
+        appendTerminal("[vpn] WireGuard tunnel starting ($clientIp -> $epIp:$epPort)…\n")
+    }
+
+    private fun stopVpnService() {
+        if (!vpnStarted) return
+        val intent = Intent(this, WolVpnService::class.java).apply {
+            action = WolVpnService.ACTION_STOP
+        }
+        startService(intent)
+        vpnStarted = false
+        updateSshBindStatusLabel()
+        updatePrimaryButtonLabel()
+    }
+
+    private fun ensureVpnAndRun(command: String) {
+        if (!prefs.hasTunnelConfig()) {
+            executeSshCommandDirect(command)
+            return
+        }
+        if (vpnStarted) {
+            executeSshCommandDirect(command)
+            return
+        }
+        val prepIntent = VpnService.prepare(this)
+        if (prepIntent != null) {
+            pendingSshCommand = command
+            startActivityForResult(prepIntent, REQ_VPN_PERMISSION)
+        } else {
+            startVpnServiceNow()
+            mainHandler.postDelayed({ executeSshCommandDirect(command) }, VPN_HANDSHAKE_WAIT_MS)
         }
     }
 
     private fun showAdminAccess() {
         val token = prefs.token ?: return
         if (!prefs.admin) {
-            toast("Esta acción requiere acceso de administrador")
+            toast("Admin access required")
             return
         }
-        val links = PairingParser.buildAdminLinks(token)
+        val links = PairingParser.buildAdminLinks(prefs.workerUrl, token)
         inviteWebUrl = links.webUrl
         inviteDeepLink = links.deepLink
         tvWebUrl.text = inviteWebUrl
@@ -484,7 +619,7 @@ class MainActivity : Activity() {
         layoutInviteResult.visibility = View.VISIBLE
         qrShowingWeb = false
         renderQr()
-        toast("QR y enlaces de administrador listos (no los compartas)")
+        toast("Admin QR and links ready (do not share)")
     }
 
     private fun createInvite() {
@@ -494,8 +629,8 @@ class MainActivity : Activity() {
 
         executor.execute {
             try {
-                val codigo = WorkerApi.crearInvitacion(workerUrl, token)
-                val links = PairingParser.buildInviteLinks(workerUrl, codigo)
+                val code = WorkerApi.createInvite(workerUrl, token, name = "device", isAdmin = false)
+                val links = PairingParser.buildInviteLinks(workerUrl, code)
                 runOnUi {
                     btnCreateInvite.isEnabled = true
                     inviteWebUrl = links.webUrl
@@ -510,13 +645,13 @@ class MainActivity : Activity() {
                 runOnUi {
                     btnCreateInvite.isEnabled = true
                     prefs.clearAuth()
-                    tvLoginMessage.text = "La clave de administrador no es válida."
+                    tvLoginMessage.text = "Invalid admin key."
                     renderScreen()
                 }
             } catch (e: Exception) {
                 runOnUi {
                     btnCreateInvite.isEnabled = true
-                    toast("Error al crear invitación: ${e.message ?: "error"}")
+                    toast("Failed to create invite: ${e.message ?: "error"}")
                 }
             }
         }
@@ -529,32 +664,35 @@ class MainActivity : Activity() {
         if (bmp != null) {
             ivQrCode.setImageBitmap(bmp)
         } else {
-            toast("No se pudo generar el QR")
+            toast("Failed to generate QR code")
         }
         btnQrWeb.alpha = if (qrShowingWeb) 1.0f else 0.55f
         btnQrDeep.alpha = if (qrShowingWeb) 0.55f else 1.0f
     }
 
     private fun confirmShutdown() {
-        if (prefs.sshPrivateKey.isNullOrBlank() || !prefs.sshBound) {
-            ensureSshConfiguredAuto()
-            toast("Preparando acceso SSH automáticamente…")
-            return
-        }
         AlertDialog.Builder(this)
-            .setTitle("Apagar PC")
-            .setMessage("Se ejecutará 'shutdown -t 0' directamente por SSH en ${prefs.sshUser}@${prefs.sshHost}:${prefs.sshPort}.")
-            .setPositiveButton("Apagar") { _, _ -> runSshCommand("shutdown -t 0") }
-            .setNegativeButton("Cancelar", null)
+            .setTitle("Shutdown PC")
+            .setMessage("Runs 'shutdown -t 0' directly over SSH on ${prefs.sshUser}@${prefs.sshHost}:${prefs.sshPort}.")
+            .setPositiveButton("Shutdown") { _, _ -> runSshCommand("shutdown -t 0") }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     /**
-     * Genera claves SSH + WireGuard automáticamente y las registra en el Worker
-     * mediante /vincular/crear -> /vincular/canjear cuando el usuario es admin.
+     * Auto-generates SSH + WireGuard keys and registers them on the Worker
+     * via /pair/create -> /pair/redeem (admin only).
      */
-    private fun ensureSshConfiguredAuto() {
-        if (sshAutoInProgress || prefs.sshBound || !prefs.admin) return
+    private fun ensureSshConfiguredAuto(onReady: (() -> Unit)?) {
+        if (sshAutoInProgress) return
+        if (prefs.sshBound && prefs.hasTunnelConfig()) {
+            onReady?.invoke()
+            return
+        }
+        if (!prefs.admin) {
+            onReady?.invoke()
+            return
+        }
         val token = prefs.token ?: return
         val workerUrl = prefs.workerUrl
         val deviceName = (Build.MODEL ?: "android")
@@ -587,27 +725,31 @@ class MainActivity : Activity() {
                     prefs.wgPublicKey = wgPub
                 }
 
-                val codigo = WorkerApi.crearCodigoVincular(workerUrl, token)
-                val res = WorkerApi.canjearVincular(
+                val code = WorkerApi.createPairingCode(workerUrl, token)
+                val res = WorkerApi.redeemPairing(
                     workerUrl = workerUrl,
-                    codigo = codigo,
+                    code = code,
                     wgPublicKey = wgPub,
                     sshPublicKey = sshPub,
-                    nombre = deviceName,
+                    name = deviceName,
                 )
 
                 runOnUi {
-                    prefs.wgIp = res.ipWg
-                    prefs.sshUser = res.usuario
+                    prefs.wgIp = res.wgIp
+                    prefs.serverWgPub = res.serverWgPub
+                    prefs.endpointIp = res.endpointIp
+                    prefs.endpointPort = res.endpointPort
+                    prefs.sshUser = res.user
                     prefs.sshBound = true
                     sshAutoInProgress = false
                     updateSshBindStatusLabel()
-                    appendTerminal("[auto] SSH y WireGuard vinculados (${res.ipWg}, usuario ${res.usuario}).\n")
+                    appendTerminal("[auto] Paired WireGuard+SSH (${res.wgIp}, user ${res.user}).\n")
+                    onReady?.invoke()
                 }
             } catch (e: Exception) {
                 runOnUi {
                     sshAutoInProgress = false
-                    tvSshBindStatus.text = "Error vinculando SSH"
+                    tvSshBindStatus.text = "Pairing error"
                     appendTerminal("[auto error] ${e.message ?: e.javaClass.simpleName}\n")
                 }
             }
@@ -615,22 +757,35 @@ class MainActivity : Activity() {
     }
 
     private fun runSshCommand(command: String) {
-        val privKey = prefs.sshPrivateKey
-        if (privKey.isNullOrBlank() || !prefs.sshBound) {
-            ensureSshConfiguredAuto()
-            appendTerminal("\n$ $command\n[auto] Preparando claves SSH automáticamente… prueba en unos segundos.\n")
+        if (prefs.sshPrivateKey.isNullOrBlank() || !prefs.sshBound || !prefs.hasTunnelConfig()) {
+            ensureSshConfiguredAuto {
+                ensureVpnAndRun(command)
+            }
+            appendTerminal("\n$ $command\n[auto] Pairing WireGuard+SSH automatically…\n")
             return
         }
+        ensureVpnAndRun(command)
+    }
 
+    private fun executeSshCommandDirect(command: String) {
+        val privKey = prefs.sshPrivateKey ?: run {
+            appendTerminal("[ssh error] Missing SSH private key.\n")
+            return
+        }
         val host = prefs.sshHost
         val port = prefs.sshPort
         val user = prefs.sshUser
         val pubKey = prefs.sshPublicKey
+        val token = prefs.token
+        val workerUrl = prefs.workerUrl
 
         appendTerminal("\n$ $command\n")
         btnRunCmd.isEnabled = false
 
         executor.execute {
+            if (!token.isNullOrBlank()) {
+                WorkerApi.logSsh(workerUrl, token, "android ssh: $command")
+            }
             try {
                 val res = SshClient.execCommand(
                     host = host,
@@ -657,6 +812,7 @@ class MainActivity : Activity() {
                         sb.append("[ok]\n")
                     }
                     appendTerminal(sb.toString())
+                    showStatusMessage("SSH connected ($host).")
                 }
             } catch (e: Exception) {
                 runOnUi {
@@ -678,7 +834,7 @@ class MainActivity : Activity() {
         if (text.isBlank()) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        toast("$label copiado")
+        toast("$label copied")
     }
 
     private fun shareText(subject: String, text: String) {
@@ -688,7 +844,7 @@ class MainActivity : Activity() {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(Intent.createChooser(send, "Compartir enlace"))
+        startActivity(Intent.createChooser(send, "Share link"))
     }
 
     private fun runOnUi(block: () -> Unit) {
@@ -704,16 +860,19 @@ class MainActivity : Activity() {
     }
 
     private fun formatAgo(seconds: Long): String = when {
-        seconds < 60 -> "$seconds s"
-        seconds < 3600 -> "${seconds / 60} min"
-        seconds < 86400 -> "${seconds / 3600} h"
-        else -> "${seconds / 86400} días"
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m"
+        seconds < 86400 -> "${seconds / 3600}h"
+        else -> "${seconds / 86400}d"
     }
 
     companion object {
+        private const val REQ_VPN_PERMISSION = 1001
         private const val PI_ONLINE_SEC = 90L
         private const val POLL_NORMAL_MS = 10_000L
         private const val POLL_FAST_MS = 3_000L
         private const val WAKE_TIMEOUT_MS = 60_000L
+        private const val CONNECT_WAIT_MS = 180_000L
+        private const val VPN_HANDSHAKE_WAIT_MS = 1_500L
     }
 }

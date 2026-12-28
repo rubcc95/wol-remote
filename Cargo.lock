@@ -4028,15 +4028,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "wol-vpn-jni"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "boringtun",
+ "jni",
+ "rand 0.8.8",
+]
+
+[[package]]
 name = "wolr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "console",
  "indicatif",
  "qrcode",
- "wol-core",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "ssh-key",
+ "x25519-dalek",
 ]
 
 [[package]]

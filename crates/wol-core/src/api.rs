@@ -4,46 +4,71 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct EstadoResp {
-    pub visto: Option<u64>,
-    pub recogida: bool,
-    pub pc_visto: Option<u64>,
+pub struct StatusResp {
+    pub seen: Option<u64>,
+    pub picked_up: bool,
+    pub pc_seen: Option<u64>,
     pub pc_online: bool,
     pub admin: bool,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
     pub ip: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IpResp {
     pub ip: Option<String>,
-    pub edad: Option<u64>,
+    pub age: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct CodigoResp {
-    pub codigo: String,
+pub struct CodeResp {
+    pub code: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct CanjeInvitacionResp {
-    pub clave: String,
+pub struct RedeemInviteResp {
+    pub token: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub admin: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LogEntry {
+    pub id: i64,
+    pub event: String,
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+    pub detail: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct LogsResp {
+    logs: Vec<LogEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct CanjeVincularReq<'a> {
-    codigo: &'a str,
+struct RedeemPairingReq<'a> {
+    code: &'a str,
     wg_pub: &'a str,
     ssh_pub: &'a str,
-    nombre: &'a str,
+    name: &'a str,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct VincularCanjeResp {
-    pub ip_wg: String,
+pub struct PairingRedeemResp {
+    pub wg_ip: String,
     pub server_wg_pub: Option<String>,
     pub endpoint_ip: Option<String>,
     pub endpoint_port: u16,
-    pub usuario: String,
+    pub user: String,
 }
 
 #[derive(Clone)]
@@ -57,7 +82,7 @@ impl WorkerClient {
         let client = Client::builder()
             .timeout(Duration::from_secs(15))
             .build()
-            .context("no se pudo crear el cliente HTTP")?;
+            .context("failed to build HTTP client")?;
         Ok(Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client,
@@ -68,17 +93,17 @@ impl WorkerClient {
         &self.base_url
     }
 
-    pub fn estado(&self, token: &str) -> Result<EstadoResp> {
+    pub fn status(&self, token: &str) -> Result<StatusResp> {
         let r = self
             .client
-            .get(format!("{}/estado", self.base_url))
+            .get(format!("{}/status", self.base_url))
             .bearer_auth(token)
             .send()
-            .context("error consultando /estado")?;
+            .context("error calling /status")?;
         if !r.status().is_success() {
-            bail!("HTTP {} al consultar /estado", r.status());
+            bail!("HTTP {} from /status", r.status());
         }
-        r.json().context("respuesta /estado no válida")
+        r.json().context("invalid /status response")
     }
 
     pub fn wake(&self, token: &str) -> Result<()> {
@@ -87,9 +112,9 @@ impl WorkerClient {
             .post(format!("{}/wake", self.base_url))
             .bearer_auth(token)
             .send()
-            .context("error llamando a /wake")?;
+            .context("error calling /wake")?;
         if !r.status().is_success() {
-            bail!("HTTP {} al encender el PC", r.status());
+            bail!("HTTP {} from /wake", r.status());
         }
         Ok(())
     }
@@ -100,76 +125,107 @@ impl WorkerClient {
             .get(format!("{}/ip", self.base_url))
             .bearer_auth(token)
             .send()
-            .context("error consultando /ip")?;
+            .context("error calling /ip")?;
         if !r.status().is_success() {
-            bail!("HTTP {} al consultar /ip", r.status());
+            bail!("HTTP {} from /ip", r.status());
         }
-        r.json().context("respuesta /ip no válida")
+        r.json().context("invalid /ip response")
     }
 
-    pub fn crear_invitacion(&self, admin_token: &str) -> Result<String> {
+    pub fn create_invite(&self, admin_token: &str, name: &str, is_admin: bool) -> Result<String> {
         let r = self
             .client
-            .post(format!("{}/invitar", self.base_url))
+            .post(format!("{}/invite", self.base_url))
+            .bearer_auth(admin_token)
+            .json(&serde_json::json!({
+                "name": name.trim(),
+                "admin": is_admin,
+            }))
+            .send()
+            .context("error calling /invite")?;
+        if !r.status().is_success() {
+            bail!("HTTP {} from /invite", r.status());
+        }
+        let resp: CodeResp = r.json().context("invalid /invite response")?;
+        Ok(resp.code)
+    }
+
+    pub fn redeem_invite(&self, code: &str) -> Result<RedeemInviteResp> {
+        let r = self
+            .client
+            .post(format!("{}/redeem", self.base_url))
+            .json(&serde_json::json!({ "code": code }))
+            .send()
+            .context("error calling /redeem")?;
+        if !r.status().is_success() {
+            bail!("invalid or already used code (HTTP {})", r.status());
+        }
+        r.json().context("invalid /redeem response")
+    }
+
+    pub fn log_ssh(&self, token: &str, detail: &str) -> Result<()> {
+        let r = self
+            .client
+            .post(format!("{}/log/ssh", self.base_url))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "detail": detail }))
+            .send()
+            .context("error calling /log/ssh")?;
+        if !r.status().is_success() {
+            bail!("HTTP {} from /log/ssh", r.status());
+        }
+        Ok(())
+    }
+
+    pub fn logs(&self, admin_token: &str, limit: u32) -> Result<Vec<LogEntry>> {
+        let r = self
+            .client
+            .get(format!("{}/logs?limit={limit}", self.base_url))
             .bearer_auth(admin_token)
             .send()
-            .context("error llamando a /invitar")?;
+            .context("error calling /logs")?;
         if !r.status().is_success() {
-            bail!("HTTP {} al crear invitación", r.status());
+            bail!("HTTP {} from /logs", r.status());
         }
-        let resp: CodigoResp = r.json().context("respuesta /invitar no válida")?;
-        Ok(resp.codigo)
+        let resp: LogsResp = r.json().context("invalid /logs response")?;
+        Ok(resp.logs)
     }
 
-    pub fn canjear_invitacion(&self, codigo: &str) -> Result<String> {
+    pub fn create_pairing_code(&self, admin_token: &str) -> Result<String> {
         let r = self
             .client
-            .post(format!("{}/canjear", self.base_url))
-            .json(&serde_json::json!({ "codigo": codigo }))
-            .send()
-            .context("error llamando a /canjear")?;
-        if !r.status().is_success() {
-            bail!("código no válido o ya usado (HTTP {})", r.status());
-        }
-        let resp: CanjeInvitacionResp = r.json().context("respuesta /canjear no válida")?;
-        Ok(resp.clave)
-    }
-
-    pub fn crear_codigo_vincular(&self, admin_token: &str) -> Result<String> {
-        let r = self
-            .client
-            .post(format!("{}/vincular/crear", self.base_url))
+            .post(format!("{}/pair/create", self.base_url))
             .bearer_auth(admin_token)
             .send()
-            .context("error llamando a /vincular/crear")?;
+            .context("error calling /pair/create")?;
         if !r.status().is_success() {
-            bail!("HTTP {} al crear código SSH/WG", r.status());
+            bail!("HTTP {} from /pair/create", r.status());
         }
-        let resp: CodigoResp = r.json().context("respuesta /vincular/crear no válida")?;
-        Ok(resp.codigo)
+        let resp: CodeResp = r.json().context("invalid /pair/create response")?;
+        Ok(resp.code)
     }
 
-    pub fn canjear_vincular(
+    pub fn redeem_pairing(
         &self,
-        codigo: &str,
+        code: &str,
         wg_pub: &str,
         ssh_pub: &str,
-        nombre: &str,
-    ) -> Result<VincularCanjeResp> {
+        name: &str,
+    ) -> Result<PairingRedeemResp> {
         let r = self
             .client
-            .post(format!("{}/vincular/canjear", self.base_url))
-            .json(&CanjeVincularReq {
-                codigo,
+            .post(format!("{}/pair/redeem", self.base_url))
+            .json(&RedeemPairingReq {
+                code,
                 wg_pub,
                 ssh_pub,
-                nombre,
+                name,
             })
             .send()
-            .context("error llamando a /vincular/canjear")?;
+            .context("error calling /pair/redeem")?;
         if !r.status().is_success() {
-            bail!("código SSH/WG no válido o ya usado (HTTP {})", r.status());
+            bail!("invalid or already used pairing code (HTTP {})", r.status());
         }
-        r.json().context("respuesta /vincular/canjear no válida")
+        r.json().context("invalid /pair/redeem response")
     }
 }

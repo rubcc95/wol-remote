@@ -1,13 +1,13 @@
 :root {
   color-scheme: dark;
-  --fondo: #10141b;
+  --bg: #10141b;
   --panel: #1a212c;
-  --borde: #4a586d;
-  --texto: #edf1f7;
-  --suave: #a5b1c2;
-  --acento: #37c978;
-  --peligro: #e55353;
-  --aviso: #ffb454;
+  --border: #4a586d;
+  --text: #edf1f7;
+  --muted: #a5b1c2;
+  --accent: #37c978;
+  --danger: #e55353;
+  --warn: #ffb454;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -17,86 +17,86 @@ body {
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--fondo);
-  color: var(--texto);
+  background: var(--bg);
+  color: var(--text);
   font: 17px/1.5 system-ui, -apple-system, sans-serif;
 }
 main { width: min(100%, 420px); text-align: center; }
 h1 { margin: 0 0 28px; font-size: 22px; font-weight: 600; }
 button { font: inherit; font-weight: 600; cursor: pointer; }
-button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--texto); outline-offset: 3px; }
-#encender {
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+#wake {
   width: 208px;
   height: 208px;
-  border: 3px solid var(--acento);
+  border: 3px solid var(--accent);
   border-radius: 50%;
   background: var(--panel);
-  color: var(--texto);
+  color: var(--text);
   font-size: 20px;
 }
-#encender.apagar {
-  border-color: var(--peligro);
+#wake.shutdown {
+  border-color: var(--danger);
 }
-#encender.apagar svg {
-  stroke: var(--peligro);
+#wake.shutdown svg {
+  stroke: var(--danger);
 }
-#encender:active { background: #243041; }
-#encender:disabled { opacity: 0.55; cursor: default; }
-#encender svg {
+#wake:active { background: #243041; }
+#wake:disabled { opacity: 0.55; cursor: default; }
+#wake svg {
   display: block;
   width: 64px;
   margin: 0 auto 8px;
   fill: none;
-  stroke: var(--acento);
+  stroke: var(--accent);
   stroke-width: 2;
   stroke-linecap: round;
 }
-#mensaje { min-height: 2.2em; margin: 20px 0 10px; }
-#pi, #pc-estado { margin: 6px 0 0; color: var(--suave); font-size: 15px; }
-#punto, #pc-punto {
+#message { min-height: 2.2em; margin: 20px 0 10px; }
+#pi, #pc-status { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+#pi-dot, #pc-dot {
   display: inline-block;
   width: 9px;
   height: 9px;
   margin-right: 8px;
   border-radius: 50%;
-  background: var(--suave);
+  background: var(--muted);
 }
-#punto.bien, #pc-punto.bien { background: var(--acento); }
-#punto.mal, #pc-punto.mal { background: var(--aviso); }
-#admin-acciones {
+#pi-dot.ok, #pc-dot.ok { background: var(--accent); }
+#pi-dot.bad, #pc-dot.bad { background: var(--warn); }
+#admin-actions {
   display: flex;
   justify-content: center;
   gap: 10px;
   margin-top: 24px;
 }
-.secundario {
+.secondary {
   padding: 10px 14px;
-  border: 1px solid var(--borde);
+  border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
-  color: var(--texto);
+  color: var(--text);
   font-size: 14px;
 }
-.secundario:hover { background: #243041; }
-.secundario:disabled { opacity: 0.55; cursor: default; }
-#resultado {
+.secondary:hover { background: #243041; }
+.secondary:disabled { opacity: 0.55; cursor: default; }
+#result {
   margin-top: 18px;
   padding: 14px;
-  border: 1px solid var(--borde);
+  border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel);
   text-align: left;
   display: grid;
   gap: 10px;
 }
-#resultado label { font-size: 13px; color: var(--suave); }
-#resultado textarea {
+#result label { font-size: 13px; color: var(--muted); }
+#result textarea {
   width: 100%;
   padding: 8px;
-  border: 1px solid var(--borde);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--fondo);
-  color: var(--texto);
+  background: var(--bg);
+  color: var(--text);
   font: 12px/1.4 ui-monospace, monospace;
   resize: none;
 }
@@ -118,15 +118,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .qr-toggle button {
   flex: 1;
 }
-.qr-toggle button.activo {
-  border-color: var(--acento);
+.qr-toggle button.active {
+  border-color: var(--accent);
 }
-.qr-toggle button.inactivo {
+.qr-toggle button.inactive {
   opacity: 0.55;
 }
-.fila-btn { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 form { display: grid; gap: 12px; text-align: left; }
 form p { margin: 0 0 8px; }
 input, form button { width: 100%; padding: 12px; border-radius: 10px; font: inherit; }
-input { border: 1px solid var(--borde); background: var(--panel); color: var(--texto); }
-form button { border: 0; background: var(--acento); color: #08170e; font-weight: 600; }
+input { border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+form button { border: 0; background: var(--accent); color: #08170e; font-weight: 600; }

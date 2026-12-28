@@ -4,6 +4,7 @@ members = [
   "crates/wol-core",
   "crates/wol-app",
   "crates/wolr",
+  "crates/wol-vpn-jni",
 ]
 
 [workspace.package]
@@ -11,7 +12,7 @@ edition = "2021"
 license = "MIT"
 version = "0.1.0"
 
-# Perfil compacto para reducir el tamaño de la app (especialmente en Android con Rune/boringtun).
+# Compact release profile to minimize binary and native library size.
 [profile.release]
 opt-level = "z"
 lto = true
