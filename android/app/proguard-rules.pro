@@ -11,6 +11,9 @@
 -dontwarn org.newsclub.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+-dontwarn com.sun.jna.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.slf4j.**
 
 # ZXing QR encoder.
 -keep class com.google.zxing.** { *; }
