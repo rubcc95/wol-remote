@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     // Views — admin invitar
     private lateinit var cardAdmin: LinearLayout
     private lateinit var btnCreateInvite: Button
+    private lateinit var btnAdminAccess: Button
     private lateinit var layoutInviteResult: LinearLayout
     private lateinit var ivQrCode: ImageView
     private lateinit var btnQrWeb: Button
@@ -164,6 +165,7 @@ class MainActivity : Activity() {
 
         cardAdmin = findViewById(R.id.cardAdmin)
         btnCreateInvite = findViewById(R.id.btnCreateInvite)
+        btnAdminAccess = findViewById(R.id.btnAdminAccess)
         layoutInviteResult = findViewById(R.id.layoutInviteResult)
         ivQrCode = findViewById(R.id.ivQrCode)
         btnQrWeb = findViewById(R.id.btnQrWeb)
@@ -215,6 +217,7 @@ class MainActivity : Activity() {
         btnShutdown.setOnClickListener { confirmShutdown() }
 
         btnCreateInvite.setOnClickListener { createInvite() }
+        btnAdminAccess.setOnClickListener { showAdminAccess() }
         btnQrWeb.setOnClickListener {
             qrShowingWeb = true
             renderQr()
@@ -499,6 +502,23 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showAdminAccess() {
+        val token = prefs.token ?: return
+        if (!prefs.admin) {
+            toast("Esta acción requiere acceso de administrador")
+            return
+        }
+        val links = PairingParser.buildAdminLinks(token)
+        inviteWebUrl = links.webUrl
+        inviteDeepLink = links.deepLink
+        tvWebUrl.text = inviteWebUrl
+        tvDeepLink.text = inviteDeepLink
+        layoutInviteResult.visibility = View.VISIBLE
+        qrShowingWeb = true
+        renderQr()
+        toast("QR y enlaces de administrador listos (no los compartas)")
     }
 
     private fun createInvite() {

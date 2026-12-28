@@ -113,22 +113,35 @@ async function accionPrincipal() {
   actualizar();
 }
 
+function mostrarEnlaces(deepLink, webUrl) {
+  $("resultado").hidden = false;
+  $("resultado-deeplink").value = deepLink;
+  $("resultado-web").value = webUrl;
+  $("btn-copiar-deeplink").textContent = "Copiar deep link";
+  $("btn-copiar-web").textContent = "Copiar URL web";
+}
+
 async function crearInvitacion() {
   $("btn-invitar").disabled = true;
   try {
     const { codigo } = await pedir("/invitar", "POST");
-    const deepLink = `wolremote://vincular?url=${WORKER_URL}&codigo=${codigo}`;
-    const webUrl = `${DEFAULT_WEB_URL}/#invitar=${codigo}`;
-    $("resultado").hidden = false;
-    $("resultado-deeplink").value = deepLink;
-    $("resultado-web").value = webUrl;
-    $("btn-copiar-deeplink").textContent = "Copiar deep link";
-    $("btn-copiar-web").textContent = "Copiar URL web";
+    const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(codigo)}`;
+    const webUrl = `${DEFAULT_WEB_URL}/#invitar=${encodeURIComponent(codigo)}`;
+    mostrarEnlaces(deepLink, webUrl);
   } catch (e) {
     if (e.message !== "clave") $("mensaje").textContent = "No se ha podido crear la invitación.";
   } finally {
     $("btn-invitar").disabled = false;
   }
+}
+
+function mostrarAccesoAdmin() {
+  const token = localStorage.getItem(ALMACEN);
+  if (!token) return;
+  const deepLink = `wolremote://vincular?codigo=${encodeURIComponent(token)}&admin=1`;
+  const webUrl = `${DEFAULT_WEB_URL}/#${encodeURIComponent(token)}`;
+  mostrarEnlaces(deepLink, webUrl);
+  $("mensaje").textContent = "Enlace con acceso de administrador: no lo compartas con terceros.";
 }
 
 async function copiarCampo(textareaId, buttonId, defaultText) {
@@ -221,6 +234,7 @@ async function entrar() {
 
 $("encender").addEventListener("click", accionPrincipal);
 $("btn-invitar").addEventListener("click", crearInvitacion);
+$("btn-admin-acceso").addEventListener("click", mostrarAccesoAdmin);
 $("btn-copiar-deeplink").addEventListener("click", () =>
   copiarCampo("resultado-deeplink", "btn-copiar-deeplink", "Copiar deep link"),
 );

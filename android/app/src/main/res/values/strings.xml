@@ -12,6 +12,7 @@
     <string name="action_wake">Encender</string>
     <string name="action_shutdown">Apagar (SSH)</string>
     <string name="action_create_invite">Crear invitación</string>
+    <string name="action_admin_access">Acceso admin</string>
     <string name="action_copy">Copiar</string>
     <string name="action_share">Compartir</string>
     <string name="action_qr_web">QR Web</string>

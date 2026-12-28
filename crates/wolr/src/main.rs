@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
-use wol_core::config::{build_invite_links, parse_pairing_input};
+use wol_core::config::{build_admin_links, build_invite_links, parse_pairing_input};
 use wol_core::{AppConfig, SshKeypair, WgKeypair, WorkerClient};
 
 const PC_ALIAS: &str = "pc-casa";
@@ -29,7 +29,7 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
     name = "wolr",
     version,
     about = "Cliente CLI ligero para wol-remote (Vegadeo Remote)",
-    after_help = "Ejemplos:\n  wolr                         Enciende el PC (si hace falta), configura SSH y conecta\n  wolr --login <CLAVE|LINK>    Vincula como admin o invitado\n  wolr --invite                Genera un QR de invitación (solo admin)\n  wolr --wake                  Envía orden Wake-on-LAN\n  wolr --conf [CODIGO]         Configura WireGuard y SSH\n  wolr --status                Muestra el estado del PC y la Raspberry"
+    after_help = "Ejemplos:\n  wolr                         Enciende el PC (si hace falta), configura SSH y conecta\n  wolr --login <CLAVE|LINK>    Vincula como admin o invitado\n  wolr --invite                Genera un QR de invitación (solo admin)\n  wolr --admin                 Muestra QR y enlaces de acceso admin\n  wolr --wake                  Envía orden Wake-on-LAN\n  wolr --conf [CODIGO]         Configura WireGuard y SSH\n  wolr --status                Muestra el estado del PC y la Raspberry"
 )]
 struct Cli {
     /// Vincula/inicia sesión con clave admin, código de invitación o URL
@@ -43,6 +43,10 @@ struct Cli {
     /// Genera una invitación de un solo uso y muestra su QR en terminal (solo admin)
     #[arg(long, alias = "invitar")]
     invite: bool,
+
+    /// Muestra QR y enlaces (web y deep link) con acceso de administrador
+    #[arg(long, alias = "acceso-admin")]
+    admin: bool,
 
     /// Envía la orden Wake-on-LAN al PC
     #[arg(long, alias = "encender")]
@@ -72,6 +76,9 @@ enum Commands {
     /// Genera una invitación de un solo uso y muestra su QR en terminal
     #[command(alias = "invitar")]
     Invite,
+    /// Muestra QR y enlaces (web y deep link) con acceso de administrador
+    #[command(alias = "acceso-admin")]
+    Admin,
     /// Envía la orden Wake-on-LAN al PC
     #[command(alias = "encender")]
     Wake,
@@ -103,6 +110,9 @@ fn run() -> Result<()> {
     if cli.invite {
         return cmd_invite(&cfg);
     }
+    if cli.admin {
+        return cmd_admin_access(&cfg);
+    }
     if cli.wake {
         return cmd_wake(&cfg);
     }
@@ -119,6 +129,7 @@ fn run() -> Result<()> {
             cmd_login(&mut cfg, &cfg_path, &input, worker_url.as_deref())
         }
         Some(Commands::Invite) => cmd_invite(&cfg),
+        Some(Commands::Admin) => cmd_admin_access(&cfg),
         Some(Commands::Wake) => cmd_wake(&cfg),
         Some(Commands::Conf { pairing_code }) => {
             cmd_conf(&mut cfg, &cfg_path, pairing_code.as_deref())
@@ -254,6 +265,32 @@ fn cmd_invite(cfg: &AppConfig) -> Result<()> {
     let (deep_link, web_url) = build_invite_links(&cfg.worker_url, &codigo);
 
     print_header("Invitación de un solo uso");
+    println!();
+    let qr_text = qr::render_terminal_qr(&web_url)?;
+    print!("{qr_text}");
+    println!();
+    info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
+    info_kv("Android", &style(&deep_link).green().to_string());
+    Ok(())
+}
+
+fn cmd_admin_access(cfg: &AppConfig) -> Result<()> {
+    let token = require_token(cfg)?;
+    let sp = make_spinner("Verificando acceso de administrador...");
+    let client = WorkerClient::new(&cfg.worker_url)?;
+    let estado = client.estado(&token)?;
+    sp.finish_and_clear();
+    if !estado.admin {
+        bail!("esta sesión no tiene permisos de administrador");
+    }
+
+    let (deep_link, web_url) = build_admin_links(&token);
+
+    print_header("Acceso de administrador");
+    println!(
+        "  {}",
+        style("⚠ Contiene tu clave maestra: no lo compartas con terceros.").yellow()
+    );
     println!();
     let qr_text = qr::render_terminal_qr(&web_url)?;
     print!("{qr_text}");

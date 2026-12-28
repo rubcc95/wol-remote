@@ -11,7 +11,7 @@ web_url="${WEB_URL:-https://rubcc95.github.io/wol-remote}"
 resp=$(curl -sfS -X POST -H "Authorization: Bearer $(cat encendido)" "$url/invitar")
 codigo=$(printf '%s' "$resp" | python3 -c 'import json, sys; print(json.load(sys.stdin)["codigo"])')
 enlace="${web_url%/}/#invitar=${codigo}"
-deeplink="wolremote://vincular?url=${url}&codigo=${codigo}"
+deeplink="wolremote://vincular?codigo=${codigo}"
 
 printf '%s' "$enlace" | qrencode -t ANSIUTF8
 echo "Web (iOS / navegador): $enlace"

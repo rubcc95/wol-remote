@@ -54,6 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 | `wolr` | **Todo en uno:** si el PC está apagado lo enciende y espera; si falta configurar SSH ejecuta `--conf`; y abre `ssh pc-casa` directamente. |
 | `wolr --login <codigo\|url\|clave>` | Vincula el dispositivo (como **admin** o como **invitado**). Acepta clave directa, `#invitar=...`, `#...` o `wolremote://vincular?...`. |
 | `wolr --invite` | *(Admin)* Crea una invitación de un solo uso, muestra el **QR en la terminal** e imprime tanto la **URL web** (iOS/navegador) como el **deep link** (Android). |
+| `wolr --admin` | *(Admin)* Muestra el **QR**, la **URL web** y el **deep link** con acceso de administrador para vincular otro dispositivo propio. |
 | `wolr --wake` | Envía la orden de encendido Wake-on-LAN (`POST /wake`). |
 | `wolr --conf [codigo_vincular]` | Prepara las claves WireGuard/SSH, `wg0.conf`, `~/.ssh/id_ed25519_vegadeo` y `Host pc-casa` en `~/.ssh/config`. |
 | `wolr --status` | Muestra el estado de la Raspberry, del PC y de tu vinculación. |

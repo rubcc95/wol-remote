@@ -182,10 +182,16 @@ impl AppConfig {
 }
 
 /// Construye el par de enlaces de invitación: (deep_link_android, url_web_ios).
-pub fn build_invite_links(worker_url: &str, codigo: &str) -> (String, String) {
-    let base = worker_url.trim_end_matches('/');
-    let deep_link = format!("wolremote://vincular?url={base}&codigo={codigo}");
+pub fn build_invite_links(_worker_url: &str, codigo: &str) -> (String, String) {
+    let deep_link = format!("wolremote://vincular?codigo={codigo}");
     let web_url = format!("{DEFAULT_WEB_URL}/#invitar={codigo}");
+    (deep_link, web_url)
+}
+
+/// Construye el par de enlaces de acceso de administrador: (deep_link_android, url_web_ios).
+pub fn build_admin_links(admin_token: &str) -> (String, String) {
+    let deep_link = format!("wolremote://vincular?codigo={admin_token}&admin=1");
+    let web_url = format!("{DEFAULT_WEB_URL}/#{admin_token}");
     (deep_link, web_url)
 }
 
@@ -294,7 +300,11 @@ mod tests {
     #[test]
     fn builds_dual_invite_links() {
         let (deep, web) = build_invite_links("https://wol.rubcc95.workers.dev/", "tok99");
-        assert_eq!(deep, "wolremote://vincular?url=https://wol.rubcc95.workers.dev&codigo=tok99");
+        assert_eq!(deep, "wolremote://vincular?codigo=tok99");
         assert_eq!(web, "https://rubcc95.github.io/wol-remote/#invitar=tok99");
+
+        let (adm_deep, adm_web) = build_admin_links("master123");
+        assert_eq!(adm_deep, "wolremote://vincular?codigo=master123&admin=1");
+        assert_eq!(adm_web, "https://rubcc95.github.io/wol-remote/#master123");
     }
 }
