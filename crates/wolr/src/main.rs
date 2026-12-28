@@ -1,11 +1,13 @@
-//! `wolr` — Cliente ligero de terminal para `wol-remote` (Linux y Windows).
+//! `wolr` — Cliente CLI para `wol-remote` (Linux y Windows).
 
 mod qr;
 
 use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use console::style;
+use indicatif::{ProgressBar, ProgressStyle};
 use std::env;
 use std::fs;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -18,75 +20,145 @@ const SSH_KEY_NAME: &str = "id_ed25519_vegadeo";
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// Cliente CLI ligero para encender, invitar y conectar por SSH a tu PC de casa.
+///
+/// Ejecutado sin argumentos: enciende el PC si está apagado, prepara SSH si falta
+/// y abre `ssh pc-casa` directamente.
+#[derive(Debug, Parser)]
+#[command(
+    name = "wolr",
+    version,
+    about = "Cliente CLI ligero para wol-remote (Vegadeo Remote)",
+    after_help = "Ejemplos:\n  wolr                         Enciende el PC (si hace falta), configura SSH y conecta\n  wolr --login <CLAVE|LINK>    Vincula como admin o invitado\n  wolr --invite                Genera un QR de invitación (solo admin)\n  wolr --wake                  Envía orden Wake-on-LAN\n  wolr --conf [CODIGO]         Configura WireGuard y SSH\n  wolr --status                Muestra el estado del PC y la Raspberry"
+)]
+struct Cli {
+    /// Vincula/inicia sesión con clave admin, código de invitación o URL
+    #[arg(long, value_name = "CLAVE|LINK")]
+    login: Option<String>,
+
+    /// URL del Worker (opcional junto a --login)
+    #[arg(long = "url", value_name = "WORKER_URL")]
+    worker_url: Option<String>,
+
+    /// Genera una invitación de un solo uso y muestra su QR en terminal (solo admin)
+    #[arg(long, alias = "invitar")]
+    invite: bool,
+
+    /// Envía la orden Wake-on-LAN al PC
+    #[arg(long, alias = "encender")]
+    wake: bool,
+
+    /// Configura WireGuard, clave SSH y alias `ssh pc-casa`
+    #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "CODIGO")]
+    conf: Option<String>,
+
+    /// Consulta el estado del PC y de la Raspberry en el Worker
+    #[arg(long, alias = "estado")]
+    status: bool,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Vincula/inicia sesión con clave admin, código de invitación o URL
+    Login {
+        /// Clave maestra, código de invitación o enlace
+        input: String,
+        /// URL alternativa del Worker
+        worker_url: Option<String>,
+    },
+    /// Genera una invitación de un solo uso y muestra su QR en terminal
+    #[command(alias = "invitar")]
+    Invite,
+    /// Envía la orden Wake-on-LAN al PC
+    #[command(alias = "encender")]
+    Wake,
+    /// Configura WireGuard, clave SSH y alias `ssh pc-casa`
+    Conf {
+        /// Código de vinculación opcional (si no eres admin)
+        pairing_code: Option<String>,
+    },
+    /// Consulta el estado del PC y de la Raspberry en el Worker
+    #[command(alias = "estado")]
+    Status,
+}
+
 fn main() {
     if let Err(err) = run() {
-        eprintln!("Error: {err:#}");
+        eprintln!("{} {err:#}", style("✗ Error:").red().bold().for_stderr());
         std::process::exit(1);
     }
 }
 
 fn run() -> Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let cli = Cli::parse();
     let cfg_path = AppConfig::default_path();
     let mut cfg = AppConfig::load_from(&cfg_path)?;
 
-    if args.is_empty() {
-        return cmd_connect(&mut cfg, &cfg_path);
+    if let Some(ref input) = cli.login {
+        return cmd_login(&mut cfg, &cfg_path, input, cli.worker_url.as_deref());
+    }
+    if cli.invite {
+        return cmd_invite(&cfg);
+    }
+    if cli.wake {
+        return cmd_wake(&cfg);
+    }
+    if let Some(ref code) = cli.conf {
+        let code_opt = (!code.is_empty()).then_some(code.as_str());
+        return cmd_conf(&mut cfg, &cfg_path, code_opt);
+    }
+    if cli.status {
+        return cmd_status(&cfg);
     }
 
-    match args[0].as_str() {
-        "--invite" | "invite" | "--invitar" | "invitar" => cmd_invite(&cfg),
-        "--login" | "login" => {
-            let input = args
-                .get(1)
-                .ok_or_else(|| anyhow::anyhow!("uso: wolr --login <CLAVE_O_INVITACION_O_URL> [worker_url]"))?;
-            let worker_url_override = args.get(2).map(String::as_str);
-            cmd_login(&mut cfg, &cfg_path, input, worker_url_override)
+    match cli.command {
+        Some(Commands::Login { input, worker_url }) => {
+            cmd_login(&mut cfg, &cfg_path, &input, worker_url.as_deref())
         }
-        "--wake" | "wake" | "--encender" | "encender" => cmd_wake(&cfg),
-        "--conf" | "conf" => {
-            let pairing_code = args.get(1).map(String::as_str);
-            cmd_conf(&mut cfg, &cfg_path, pairing_code)
+        Some(Commands::Invite) => cmd_invite(&cfg),
+        Some(Commands::Wake) => cmd_wake(&cfg),
+        Some(Commands::Conf { pairing_code }) => {
+            cmd_conf(&mut cfg, &cfg_path, pairing_code.as_deref())
         }
-        "--status" | "status" | "--estado" | "estado" => cmd_status(&cfg),
-        "--help" | "-h" | "help" => {
-            print_help();
-            Ok(())
-        }
-        other => {
-            print_help();
-            bail!("argumento desconocido: {other}");
-        }
+        Some(Commands::Status) => cmd_status(&cfg),
+        None => cmd_connect(&mut cfg, &cfg_path),
     }
 }
 
-fn print_help() {
+fn make_spinner(msg: &str) -> ProgressBar {
+    let pb = ProgressBar::new_spinner();
+    let style = ProgressStyle::with_template("{spinner:.cyan} {msg}")
+        .unwrap_or_else(|_| ProgressStyle::default_spinner())
+        .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏", "✓"]);
+    pb.set_style(style);
+    pb.set_message(msg.to_string());
+    pb.enable_steady_tick(Duration::from_millis(80));
+    pb
+}
+
+fn print_header(title: &str) {
     println!(
-        "wolr — cliente CLI minimalista para wol-remote
-
-USO:
-  wolr                              Enciende el PC si está apagado, prepara SSH si falta y abre `ssh {PC_ALIAS}`
-  wolr --login <CLAVE|LINK> [url]   Vincula/inicia sesión con clave admin, código de invitación o URL
-  wolr --invite                     Genera una invitación de un solo uso y muestra su QR en terminal
-  wolr --wake                       Envía la orden Wake-on-LAN al PC
-  wolr --conf [codigo_vincular]     Configura WireGuard, clave SSH y alias `ssh {PC_ALIAS}`
-  wolr --status                     Consulta el estado del PC en el Worker
-  wolr --help                       Muestra esta ayuda
-
-ALIAS ACEPTADOS:
-  invite / --invitar / invitar
-  login
-  wake / --encender / encender
-  conf
-  status / --estado / estado
-  -h / help"
+        "{} {}",
+        style("◆ wolr").cyan().bold(),
+        style(format!("— {title}")).dim()
     );
 }
 
+fn ok_badge(msg: &str) {
+    println!("{} {msg}", style("✓").green().bold());
+}
+
+fn info_kv(label: &str, value: &str) {
+    println!("  {} {}", style(format!("{label:<12}")).dim(), value);
+}
+
 fn require_token(cfg: &AppConfig) -> Result<String> {
-    cfg.token
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("no hay sesión iniciada. Ejecuta: wolr --login <CLAVE_O_INVITACION>"))
+    cfg.token.clone().ok_or_else(|| {
+        anyhow::anyhow!("no hay sesión iniciada. Ejecuta: wolr --login <CLAVE|LINK>")
+    })
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -110,53 +182,84 @@ fn is_ssh_configured_locally(cfg: &AppConfig) -> bool {
     key_exists && has_alias
 }
 
+fn fmt_pc_status(online: bool, last_seen: Option<u64>) -> String {
+    let base = if online {
+        style("● online").green().bold().to_string()
+    } else {
+        style("○ offline").yellow().to_string()
+    };
+    match last_seen {
+        Some(s) => format!(
+            "{base} {}",
+            style(format!("(último latido hace {s} s)")).dim()
+        ),
+        None => base,
+    }
+}
+
 fn cmd_status(cfg: &AppConfig) -> Result<()> {
     let token = require_token(cfg)?;
+    let sp = make_spinner("Consultando estado en el Worker...");
     let client = WorkerClient::new(&cfg.worker_url)?;
     let e = client.estado(&token)?;
-    println!("Worker:     {}", cfg.worker_url);
-    println!(
-        "PC online:  {}{}",
-        if e.pc_online { "sí" } else { "no" },
-        e.pc_visto
-            .map(|s| format!(" (último latido hace {s} s)"))
-            .unwrap_or_default()
-    );
-    println!(
-        "Raspberry:  {}",
-        match e.visto {
-            Some(s) => format!("activa hace {s} s (orden recogida: {})", if e.recogida { "sí" } else { "no" }),
-            None => "sin latido registrado".to_string(),
-        }
-    );
-    println!("Admin:      {}", if e.admin { "sí" } else { "no" });
+    sp.finish_and_clear();
+
+    print_header("Estado");
+    info_kv("Worker", &cfg.worker_url);
+    info_kv("PC", &fmt_pc_status(e.pc_online, e.pc_visto));
+    let pi_str = match e.visto {
+        Some(s) => format!(
+            "{} {}",
+            style("● activa").green(),
+            style(format!(
+                "(hace {s} s · orden recogida: {})",
+                if e.recogida { "sí" } else { "no" }
+            ))
+            .dim()
+        ),
+        None => style("○ sin latido registrado").yellow().to_string(),
+    };
+    info_kv("Raspberry", &pi_str);
+    let role = if e.admin {
+        style("admin").cyan().to_string()
+    } else {
+        "dispositivo".to_string()
+    };
+    info_kv("Rol", &role);
     if let Some(ip) = e.ip {
-        println!("IP casa:    {ip}");
+        info_kv("IP casa", &ip);
     }
     Ok(())
 }
 
 fn cmd_wake(cfg: &AppConfig) -> Result<()> {
     let token = require_token(cfg)?;
+    let sp = make_spinner("Enviando orden Wake-on-LAN...");
     let client = WorkerClient::new(&cfg.worker_url)?;
     client.wake(&token)?;
-    println!("Orden de encendido enviada a {}.", cfg.worker_url);
+    sp.finish_and_clear();
+    ok_badge(&format!("Orden de encendido enviada a {}", cfg.worker_url));
     Ok(())
 }
 
 fn cmd_invite(cfg: &AppConfig) -> Result<()> {
     let token = require_token(cfg)?;
+    let sp = make_spinner("Generando código de invitación...");
     let client = WorkerClient::new(&cfg.worker_url)?;
-    let codigo = client.crear_invitacion(&token).context(
-        "no se pudo crear la invitación (requiere una clave de administrador)",
-    )?;
+    let codigo = client
+        .crear_invitacion(&token)
+        .context("no se pudo crear la invitación (requiere clave de administrador)")?;
+    sp.finish_and_clear();
+
     let (deep_link, web_url) = build_invite_links(&cfg.worker_url, &codigo);
 
+    print_header("Invitación de un solo uso");
+    println!();
     let qr_text = qr::render_terminal_qr(&web_url)?;
     print!("{qr_text}");
     println!();
-    println!("Web (iOS/navegador): {web_url}");
-    println!("Android (deep link): {deep_link}");
+    info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
+    info_kv("Android", &style(&deep_link).green().to_string());
     Ok(())
 }
 
@@ -177,50 +280,48 @@ fn cmd_login(
         cfg.worker_url = url.trim_end_matches('/').to_string();
     }
 
+    let sp = make_spinner("Validando credenciales...");
     let client = WorkerClient::new(&cfg.worker_url)?;
 
-    // 1) Intentar primero como clave/token directo (admin o dispositivo ya vinculado).
     match client.estado(&value) {
         Ok(estado) => {
             cfg.token = Some(value);
             cfg.admin = estado.admin;
             cfg.save_to(cfg_path)?;
-            println!(
-                "Sesión iniciada ({}) en {}",
-                if estado.admin { "admin" } else { "dispositivo" },
-                cfg.worker_url
-            );
-            println!("PC online: {}", if estado.pc_online { "sí" } else { "no" });
-            println!("Configuración guardada en {}", cfg_path.display());
-            return Ok(());
+            sp.finish_and_clear();
+            ok_badge(&format!(
+                "Sesión iniciada como {}",
+                if estado.admin { "admin" } else { "dispositivo" }
+            ));
+            info_kv("Worker", &cfg.worker_url);
+            info_kv("PC", &fmt_pc_status(estado.pc_online, estado.pc_visto));
+            info_kv("Config", &cfg_path.display().to_string());
+            Ok(())
         }
-        Err(token_err) => {
-            // 2) Si no es un token válido, intentar canjear como código de invitación de un solo uso.
-            match client.canjear_invitacion(&value) {
-                Ok(new_token) => {
-                    let estado = client.estado(&new_token).ok();
-                    let is_admin = estado.as_ref().map(|e| e.admin).unwrap_or(false);
-                    cfg.token = Some(new_token);
-                    cfg.admin = is_admin;
-                    cfg.save_to(cfg_path)?;
-                    println!("Invitación canjeada correctamente en {}", cfg.worker_url);
-                    println!(
-                        "Rol: {} | Config: {}",
-                        if is_admin { "admin" } else { "dispositivo" },
-                        cfg_path.display()
-                    );
-                    if let Some(e) = estado {
-                        println!("PC online: {}", if e.pc_online { "sí" } else { "no" });
-                    }
-                    return Ok(());
+        Err(token_err) => match client.canjear_invitacion(&value) {
+            Ok(new_token) => {
+                let estado = client.estado(&new_token).ok();
+                let is_admin = estado.as_ref().map(|e| e.admin).unwrap_or(false);
+                cfg.token = Some(new_token);
+                cfg.admin = is_admin;
+                cfg.save_to(cfg_path)?;
+                sp.finish_and_clear();
+                ok_badge("Invitación canjeada correctamente");
+                info_kv("Worker", &cfg.worker_url);
+                info_kv("Rol", if is_admin { "admin" } else { "dispositivo" });
+                if let Some(e) = estado {
+                    info_kv("PC", &fmt_pc_status(e.pc_online, e.pc_visto));
                 }
-                Err(invite_err) => {
-                    bail!(
-                        "no se pudo validar como token ({token_err}) ni canjear como invitación ({invite_err})"
-                    );
-                }
+                info_kv("Config", &cfg_path.display().to_string());
+                Ok(())
             }
-        }
+            Err(invite_err) => {
+                sp.finish_and_clear();
+                bail!(
+                    "no se pudo validar como token ({token_err}) ni canjear como invitación ({invite_err})"
+                );
+            }
+        },
     }
 }
 
@@ -230,6 +331,7 @@ fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>
 
     let needs_registration = !cfg.has_tunnel_config() || cfg.ssh_private_openssh.is_none();
     if needs_registration {
+        let sp = make_spinner("Generando claves y registrando peer WireGuard/SSH...");
         if cfg.wg_private_b64.is_none() || cfg.wg_public_b64.is_none() {
             let wg = WgKeypair::generate();
             cfg.wg_private_b64 = Some(wg.private_b64);
@@ -245,6 +347,7 @@ fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>
             Some(raw) => {
                 let (url_opt, parsed) = parse_pairing_input(raw);
                 if parsed.is_empty() {
+                    sp.finish_and_clear();
                     bail!("código de vinculación no válido: '{raw}'");
                 }
                 if let Some(url) = url_opt {
@@ -252,14 +355,18 @@ fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>
                 }
                 parsed
             }
-            None => client.crear_codigo_vincular(&token).context(
-                "no se pudo generar un código de vinculación SSH/WireGuard; si no eres admin, pasa el código: wolr --conf <codigo>",
+            None => client.crear_codigo_vincular(&token).inspect_err(|_| {
+                sp.finish_and_clear();
+            }).context(
+                "no se pudo generar código de vinculación; si no eres admin, pasa el código: wolr --conf <codigo>",
             )?,
         };
 
         let wg_pub = cfg.wg_public_b64.as_deref().unwrap().to_string();
         let ssh_pub = cfg.ssh_public_openssh.as_deref().unwrap().to_string();
-        let resp = client.canjear_vincular(&codigo, &wg_pub, &ssh_pub, &cfg.device_name)?;
+        let resp = client
+            .canjear_vincular(&codigo, &wg_pub, &ssh_pub, &cfg.device_name)
+            .inspect_err(|_| sp.finish_and_clear())?;
 
         cfg.wg_ip = Some(resp.ip_wg.clone());
         cfg.server_wg_pub = resp.server_wg_pub;
@@ -267,12 +374,13 @@ fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>
         cfg.endpoint_port = resp.endpoint_port;
         cfg.ssh_user = resp.usuario;
         cfg.save_to(cfg_path)?;
-        println!("Peer registrado con IP WireGuard {}", resp.ip_wg);
+        sp.finish_and_clear();
+        ok_badge(&format!("Peer registrado con IP WireGuard {}", resp.ip_wg));
     }
 
     let summary = cfg.prepare_desktop_env()?;
-    println!("{summary}");
-    println!("Alias SSH listo: ssh {PC_ALIAS}");
+    ok_badge(&summary);
+    info_kv("Alias SSH", &style(format!("ssh {PC_ALIAS}")).cyan().to_string());
     Ok(())
 }
 
@@ -280,51 +388,53 @@ fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
     let token = require_token(cfg)?;
     let client = WorkerClient::new(&cfg.worker_url)?;
 
+    let sp = make_spinner("Comprobando estado del PC...");
     let estado = client.estado(&token)?;
     if !estado.pc_online {
-        println!("PC apagado. Enviando orden Wake-on-LAN...");
+        sp.set_message("PC apagado — enviando orden Wake-on-LAN...");
         client.wake(&token)?;
-        print!("Esperando a que el PC arranque");
-        let _ = io::stdout().flush();
 
         let started = Instant::now();
         let mut online = false;
         while started.elapsed() < WAKE_TIMEOUT {
+            let secs = started.elapsed().as_secs();
+            sp.set_message(format!("Esperando a que el PC arranque... ({secs} s)"));
             thread::sleep(WAKE_POLL_INTERVAL);
-            match client.estado(&token) {
-                Ok(e) if e.pc_online => {
+            if let Ok(e) = client.estado(&token) {
+                if e.pc_online {
                     online = true;
                     break;
                 }
-                Ok(_) | Err(_) => {
-                    print!(".");
-                    let _ = io::stdout().flush();
-                }
             }
         }
-        println!();
+        sp.finish_and_clear();
         if !online {
             bail!(
                 "el PC no respondió después de {} s. Comprueba con: wolr --status",
                 WAKE_TIMEOUT.as_secs()
             );
         }
-        println!("PC en línea ({} s).", started.elapsed().as_secs());
+        ok_badge(&format!("PC en línea ({} s)", started.elapsed().as_secs()));
+    } else {
+        sp.finish_and_clear();
     }
 
     if !is_ssh_configured_locally(cfg) {
-        println!("Configurando entorno SSH local...");
+        println!("{} Configurando entorno SSH local...", style("➜").cyan());
         cmd_conf(cfg, cfg_path, None)?;
     }
 
-    println!("Conectando por SSH ({PC_ALIAS})...");
+    println!(
+        "{} Conectando por SSH ({})...",
+        style("➜").green(),
+        style(PC_ALIAS).bold()
+    );
     let status = Command::new("ssh")
         .arg(PC_ALIAS)
         .status()
         .context("no se pudo ejecutar el comando 'ssh'")?;
     if !status.success() {
-        let code = status.code().unwrap_or(1);
-        std::process::exit(code);
+        std::process::exit(status.code().unwrap_or(1));
     }
     Ok(())
 }
@@ -332,10 +442,37 @@ fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
 
     #[test]
     fn ssh_not_configured_without_keys() {
         let cfg = AppConfig::default();
         assert!(!is_ssh_configured_locally(&cfg));
+    }
+
+    #[test]
+    fn parses_flags_and_subcommands() {
+        let c1 = Cli::try_parse_from(["wolr", "--invite"]).unwrap();
+        assert!(c1.invite);
+
+        let c2 = Cli::try_parse_from(["wolr", "--login", "abc123"]).unwrap();
+        assert_eq!(c2.login.as_deref(), Some("abc123"));
+
+        let c3 = Cli::try_parse_from(["wolr", "wake"]).unwrap();
+        assert!(matches!(c3.command, Some(Commands::Wake)));
+
+        let c4 = Cli::try_parse_from(["wolr", "--conf"]).unwrap();
+        assert_eq!(c4.conf.as_deref(), Some(""));
+
+        let c5 = Cli::try_parse_from(["wolr", "--conf", "cod99"]).unwrap();
+        assert_eq!(c5.conf.as_deref(), Some("cod99"));
+
+        let c6 = Cli::try_parse_from(["wolr"]).unwrap();
+        assert!(c6.command.is_none() && !c6.invite && !c6.wake && !c6.status);
     }
 }
