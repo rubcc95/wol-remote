@@ -1,0 +1,14 @@
+[package]
+name = "wolr"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "wolr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+qrcode = { version = "0.14", default-features = false }
+wol-core = { path = "../wol-core" }

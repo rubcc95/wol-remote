@@ -12,6 +12,8 @@ pub const DEFAULT_SSH_USER: &str = "hagans";
 pub struct AppConfig {
     pub worker_url: String,
     pub token: Option<String>,
+    #[serde(default)]
+    pub admin: bool,
     pub device_name: String,
     pub wg_private_b64: Option<String>,
     pub wg_public_b64: Option<String>,
@@ -29,6 +31,7 @@ impl Default for AppConfig {
         Self {
             worker_url: DEFAULT_WORKER_URL.to_string(),
             token: None,
+            admin: false,
             device_name: default_hostname(),
             wg_private_b64: None,
             wg_public_b64: None,

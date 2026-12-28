@@ -51,5 +51,18 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources {
+            excludes += listOf(
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+            )
+        }
     }
+}
+
+dependencies {
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.github.mwiede:jsch:0.2.21")
 }

@@ -1,4 +1,4 @@
-name: Desktop Releases (Linux & Windows)
+name: Desktop Releases (wolr CLI - Linux & Windows)
 
 on:
   workflow_dispatch:
@@ -9,7 +9,8 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "crates/**"
+      - "crates/wol-core/**"
+      - "crates/wolr/**"
       - ".github/workflows/desktop-release.yml"
 
 permissions:
@@ -20,8 +21,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-desktop:
-    name: Build ${{ matrix.os_name }}
+  build-cli:
+    name: Build wolr (${{ matrix.os_name }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -29,34 +30,16 @@ jobs:
         include:
           - os_name: Linux
             runner: ubuntu-latest
-            bin_src: target/release/wol-app
-            asset_name: vegadeo-remote-linux-x86_64
+            bin_src: target/release/wolr
+            asset_name: wolr-linux-x86_64
           - os_name: Windows
             runner: windows-latest
-            bin_src: target/release/wol-app.exe
-            asset_name: vegadeo-remote-windows-x86_64.exe
+            bin_src: target/release/wolr.exe
+            asset_name: wolr-windows-x86_64.exe
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Install Linux GUI dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libx11-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxrandr-dev \
-            libwayland-dev \
-            libxkbcommon-dev \
-            libvulkan-dev \
-            libasound2-dev \
-            libdbus-1-dev \
-            libfontconfig1-dev \
-            libfreetype-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -64,12 +47,12 @@ jobs:
       - name: Cache Cargo dependencies and targets
         uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-${{ matrix.os_name }}
+          key: wolr-${{ matrix.os_name }}
           cache-on-failure: true
           cache-all-crates: true
 
-      - name: Build wol-app GUI (${{ matrix.os_name }})
-        run: cargo build -p wol-app --bin wol-app --release --features rune-ui,ssh
+      - name: Build wolr CLI (${{ matrix.os_name }})
+        run: cargo build -p wolr --bin wolr --release
 
       - name: Rename release binary
         shell: bash
@@ -92,7 +75,7 @@ jobs:
             done
             return 1
           }
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (Linux, Windows y Android)." || true
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (wolr CLI para Linux/Windows y APK Android)." || true
           upload_with_retry latest "${{ matrix.asset_name }}"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"

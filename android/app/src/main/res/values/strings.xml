@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vegadeo Remote</string>
+    <string name="login_subtitle">Pega un código de invitación, URL web (#invitar=…), deep link o la clave maestra de administrador.</string>
+    <string name="login_worker_label">Worker URL</string>
+    <string name="login_worker_hint">https://wol.rubcc95.workers.dev</string>
+    <string name="login_input_label">Código, enlace o clave</string>
+    <string name="login_input_hint">wolremote://… · #invitar=… · clave</string>
+    <string name="login_button">Vincular</string>
+    <string name="action_refresh">Actualizar</string>
+    <string name="action_logout">Salir</string>
+    <string name="action_wake">Encender</string>
+    <string name="action_shutdown">Apagar (SSH)</string>
+    <string name="action_create_invite">Crear invitación</string>
+    <string name="action_copy">Copiar</string>
+    <string name="action_share">Compartir</string>
+    <string name="action_qr_web">QR Web</string>
+    <string name="action_qr_deep">QR Android</string>
+    <string name="action_run">Ejecutar</string>
+    <string name="action_clear">Limpiar</string>
+    <string name="action_ssh_config">Config SSH</string>
+    <string name="action_gen_key">Generar clave</string>
+    <string name="action_copy_pub">Copiar pública</string>
+    <string name="action_save_ssh">Guardar SSH</string>
+    <string name="action_bind_ssh">Vincular SSH</string>
+    <string name="status_checking">Consultando estado…</string>
+    <string name="section_status">Estado</string>
+    <string name="section_invite">Invitar (admin)</string>
+    <string name="section_terminal">Terminal SSH</string>
+    <string name="invite_web_label">URL web (iOS / navegador)</string>
+    <string name="invite_deep_label">Deep link (Android)</string>
+    <string name="terminal_hint">Comando SSH (ej: uptime)</string>
+    <string name="terminal_welcome">Listo. Configura tu clave SSH para ejecutar comandos directamente en el PC.</string>
+</resources>

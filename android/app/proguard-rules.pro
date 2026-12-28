@@ -1,11 +1,19 @@
-# Default R8 / ProGuard keep rules shipped by Rune's Android host.
-# JNI (RegisterNatives / callbacks) and Android framework entry points
-# access dev.rune.** classes and members indirectly.
--keep class dev.rune.** { *; }
-
-# Keep our own JNI class (WolVpnService) called from Rust / Android VpnService.
+# Keep Android entry points for this app.
+-keep class dev.wolremote.MainActivity { *; }
 -keep class dev.wolremote.WolVpnService { *; }
 
-# Kotlin emits compile-only JetBrains nullability annotations that are not
-# dexed into Android runtime artifacts.
+# Modern JSch fork (com.github.mwiede:jsch) loads ciphers, KEX, signatures and
+# KeyPair implementations dynamically via Class.forName.
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jzlib.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.newsclub.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+
+# ZXing QR encoder.
+-keep class com.google.zxing.** { *; }
+
+# Compile-only nullability annotations.
 -dontwarn org.jetbrains.annotations.**
