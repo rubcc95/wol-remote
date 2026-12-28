@@ -29,7 +29,7 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
     name = "wolr",
     version,
     about = "Cliente CLI ligero para wol-remote (Vegadeo Remote)",
-    after_help = "Ejemplos:\n  wolr                         Enciende el PC (si hace falta), configura SSH y conecta\n  wolr --login <CLAVE|LINK>    Vincula como admin o invitado\n  wolr --invite                Genera un QR de invitación (solo admin)\n  wolr --admin                 Muestra QR y enlaces de acceso admin\n  wolr --wake                  Envía orden Wake-on-LAN\n  wolr --conf [CODIGO]         Configura WireGuard y SSH\n  wolr --status                Muestra el estado del PC y la Raspberry"
+    after_help = "Ejemplos:\n  wolr                         Enciende el PC (si hace falta), configura SSH y conecta\n  wolr --login <CLAVE|LINK>    Vincula como admin o invitado\n  wolr --invite                Genera un QR de invitación (solo admin)\n  wolr --admin                 Muestra QR y enlaces de acceso admin\n  wolr --wake                  Envía orden Wake-on-LAN\n  wolr --shutdown              Apaga el PC por SSH (shutdown -t 0)\n  wolr --conf [CODIGO]         Configura WireGuard y SSH\n  wolr --status                Muestra el estado del PC y la Raspberry"
 )]
 struct Cli {
     /// Vincula/inicia sesión con clave admin, código de invitación o URL
@@ -51,6 +51,10 @@ struct Cli {
     /// Envía la orden Wake-on-LAN al PC
     #[arg(long, alias = "encender")]
     wake: bool,
+
+    /// Apaga el PC directamente por SSH (`shutdown -t 0`)
+    #[arg(long, alias = "apagar")]
+    shutdown: bool,
 
     /// Configura WireGuard, clave SSH y alias `ssh pc-casa`
     #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "CODIGO")]
@@ -82,6 +86,9 @@ enum Commands {
     /// Envía la orden Wake-on-LAN al PC
     #[command(alias = "encender")]
     Wake,
+    /// Apaga el PC directamente por SSH (`shutdown -t 0`)
+    #[command(alias = "apagar")]
+    Shutdown,
     /// Configura WireGuard, clave SSH y alias `ssh pc-casa`
     Conf {
         /// Código de vinculación opcional (si no eres admin)
@@ -116,6 +123,9 @@ fn run() -> Result<()> {
     if cli.wake {
         return cmd_wake(&cfg);
     }
+    if cli.shutdown {
+        return cmd_shutdown(&mut cfg, &cfg_path);
+    }
     if let Some(ref code) = cli.conf {
         let code_opt = (!code.is_empty()).then_some(code.as_str());
         return cmd_conf(&mut cfg, &cfg_path, code_opt);
@@ -131,6 +141,7 @@ fn run() -> Result<()> {
         Some(Commands::Invite) => cmd_invite(&cfg),
         Some(Commands::Admin) => cmd_admin_access(&cfg),
         Some(Commands::Wake) => cmd_wake(&cfg),
+        Some(Commands::Shutdown) => cmd_shutdown(&mut cfg, &cfg_path),
         Some(Commands::Conf { pairing_code }) => {
             cmd_conf(&mut cfg, &cfg_path, pairing_code.as_deref())
         }
@@ -250,6 +261,29 @@ fn cmd_wake(cfg: &AppConfig) -> Result<()> {
     client.wake(&token)?;
     sp.finish_and_clear();
     ok_badge(&format!("Orden de encendido enviada a {}", cfg.worker_url));
+    Ok(())
+}
+
+fn cmd_shutdown(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
+    if !is_ssh_configured_locally(cfg) {
+        println!("{} Configurando entorno SSH local...", style("➜").cyan());
+        cmd_conf(cfg, cfg_path, None)?;
+    }
+    let sp = make_spinner(&format!("Enviando `shutdown -t 0` a {PC_ALIAS} por SSH..."));
+    let output = Command::new("ssh")
+        .args([PC_ALIAS, "shutdown -t 0"])
+        .output()
+        .context("no se pudo ejecutar el comando 'ssh'")?;
+    sp.finish_and_clear();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let msg = stderr.trim();
+        if msg.is_empty() {
+            bail!("el comando SSH de apagado falló (código {:?})", output.status.code());
+        }
+        bail!("el comando SSH de apagado falló: {msg}");
+    }
+    ok_badge(&format!("Orden de apagado enviada por SSH a {PC_ALIAS}"));
     Ok(())
 }
 
