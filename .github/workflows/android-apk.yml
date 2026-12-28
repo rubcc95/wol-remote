@@ -50,7 +50,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --locked
 
-      - name: Build optimized libwol_app.so (${{ matrix.abi }})
+      - name: Build optimized libwol_app.so (${{ matrix.abi }}) with Rune UI + SSH + boringtun
         run: |
           cargo ndk \
             -t "${{ matrix.abi }}" \
@@ -58,8 +58,20 @@ jobs:
             build \
             -p wol-app \
             --lib \
-            --release
+            --release \
+            --features rune-ui,ssh
           ls -lh "android/app/src/main/jniLibs/${{ matrix.abi }}/libwol_app.so"
+
+      - name: Fetch Rune Android Kotlin host (pinned d04aa428d1ea)
+        run: |
+          rm -rf /tmp/rune-host-src android/app/src/main/java/dev/rune
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/anomalyco/rune.git /tmp/rune-host-src
+          git -C /tmp/rune-host-src fetch --depth 1 origin d04aa428d1ea
+          git -C /tmp/rune-host-src checkout d04aa428d1ea
+          git -C /tmp/rune-host-src sparse-checkout set crates/rune/android/src/main/java/dev/rune
+          mkdir -p android/app/src/main/java/dev/rune
+          cp -r /tmp/rune-host-src/crates/rune/android/src/main/java/dev/rune/* android/app/src/main/java/dev/rune/
+          rm -rf /tmp/rune-host-src
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
