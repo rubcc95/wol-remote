@@ -1,0 +1,17 @@
+# Claves y dirección del Worker: nunca se suben
+secretos/
+# La carpeta del USB lleva la clave de lectura dentro de la imagen
+usb/
+build/
+node_modules/
+.wrangler/
+.dev.vars
+# Rust build artifacts
+target/
+# Claves y perfiles locales
+*.key
+*.keystore
+*.jks
+wg0.conf
+.playwright-mcp/
+__pycache__/

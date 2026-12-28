@@ -1,0 +1,16 @@
+[Unit]
+Description=Enciende el PC cuando lo pide el Worker
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/wol/wol.py %d/config.json
+LoadCredential=config.json:/etc/wol/config.json
+DynamicUser=yes
+StateDirectory=wol
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

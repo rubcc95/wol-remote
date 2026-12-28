@@ -1,0 +1,52 @@
+ENCENDER EL PC DESDE FUERA: PREPARAR LA RASPBERRY
+=================================================
+
+Necesitas:
+ - Este USB y el ordenador con Windows y lector de tarjetas.
+ - Una tarjeta SD de 8 GB o más. SE BORRARÁ ENTERA.
+ - La Raspberry, su alimentación y un cable de red.
+
+
+1. COPIAR LA CARPETA
+   Copia esta carpeta del USB al Escritorio y saca el USB.
+   Así no hay forma de borrarlo por error en el paso 3.
+
+
+2. PROBAR QUE EL PC SE ENCIENDE POR RED
+   a) Conecta el Windows al mismo router que el PC. Mejor por cable.
+   b) Apaga el PC de forma normal, sin quitarle la corriente.
+   c) Espera medio minuto y haz doble clic en "probar-wol.cmd".
+
+   Si el PC arranca, sigue con el paso 3.
+   Si no arranca, puedes seguir igualmente, pero habrá que revisar la BIOS
+   del PC (busca "Wake on LAN" o "Power On By PCI-E" y desactiva "ErP").
+
+
+3. GRABAR LA TARJETA
+   a) Mete la SD en el Windows.
+   b) Abre "rufus-4.16p.exe" y acepta el permiso de administrador.
+      Si dice que no es compatible, usa "rufus-4.16_x86p.exe".
+   c) En "Dispositivo" elige la SD. Comprueba que el tamaño es el suyo.
+   d) Pulsa "SELECCIONAR" y elige "wol-pi.img.xz". No hay que descomprimirlo.
+   e) Pulsa "EMPEZAR" y acepta el aviso de que se borrará todo.
+   f) Cuando la barra ponga "Preparado", cierra Rufus.
+   g) Si Windows pide formatear la tarjeta, di que NO.
+   h) Expulsa la SD y sácala.
+
+
+4. ENCENDER LA RASPBERRY
+   a) Con la Raspberry desenchufada, mete la SD.
+   b) Conecta el cable de red de la Raspberry al router.
+   c) Enchufa la alimentación.
+   d) Espera. La primera vez tarda varios minutos. No la desenchufes.
+
+
+5. COMPROBARLO
+   Abre la página en el móvil. Cuando ponga "Raspberry conectada", está lista.
+   Apaga el PC, quita el wifi del móvil y pulsa "Encender".
+
+
+DESPUÉS
+   Borra la carpeta del Escritorio y del USB: la imagen lleva dentro la clave
+   con la que la Raspberry consulta. No sirve para encender el PC, pero es
+   mejor no dejarla por ahí.

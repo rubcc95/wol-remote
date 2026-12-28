@@ -1,0 +1,22 @@
+[package]
+name = "wol-app"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "wol_app"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "wol-app"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+wol-core = { path = "../wol-core" }
+# Interfaz gráfica nativa Rune (Linux/Windows/Android/iOS):
+# rune = { git = "https://github.com/anomalyco/rune", rev = "683630fb0185", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

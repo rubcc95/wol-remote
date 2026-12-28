@@ -1,0 +1,10 @@
+[Unit]
+Description=wol-remote: latido de modo servidor y sincronización de peers WireGuard/SSH
+Wants=network-online.target
+After=network-online.target wg-quick@wg0.service
+ConditionKernelCommandLine=systemd.unit=multi-user.target
+
+[Service]
+Type=oneshot
+Environment=WOL_USER=hagans
+ExecStart=/usr/bin/python3 /home/hagans/projects/wol-remote/tools/pc-sync.py

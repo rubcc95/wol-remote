@@ -1,0 +1,12 @@
+[Unit]
+Description=wol-remote: ejecuta el latido y sync de peers cada 20 s en modo servidor
+ConditionKernelCommandLine=systemd.unit=multi-user.target
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=20s
+AccuracySec=2s
+Unit=wol-pc-sync.service
+
+[Install]
+WantedBy=timers.target
