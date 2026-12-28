@@ -300,7 +300,7 @@ fn cmd_invite(cfg: &AppConfig) -> Result<()> {
 
     print_header("Invitación de un solo uso");
     println!();
-    let qr_text = qr::render_terminal_qr(&web_url)?;
+    let qr_text = qr::render_terminal_qr(&deep_link)?;
     print!("{qr_text}");
     println!();
     info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
@@ -326,7 +326,7 @@ fn cmd_admin_access(cfg: &AppConfig) -> Result<()> {
         style("⚠ Contiene tu clave maestra: no lo compartas con terceros.").yellow()
     );
     println!();
-    let qr_text = qr::render_terminal_qr(&web_url)?;
+    let qr_text = qr::render_terminal_qr(&deep_link)?;
     print!("{qr_text}");
     println!();
     info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
