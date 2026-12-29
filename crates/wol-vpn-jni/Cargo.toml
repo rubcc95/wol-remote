@@ -9,12 +9,7 @@ name = "wol_vpn"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-anyhow = "1.0"
-base64 = "0.22"
-boringtun = "0.7"
+wol-tunnel = { path = "../wol-tunnel" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-
-[dev-dependencies]
-rand = "0.8"

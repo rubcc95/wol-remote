@@ -1,0 +1,13 @@
+[package]
+name = "wol-tunnel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+boringtun = "0.7"
+
+[dev-dependencies]
+rand = "0.8"

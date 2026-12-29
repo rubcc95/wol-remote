@@ -8,6 +8,7 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
+      - "crates/wol-tunnel/**"
       - "crates/wolr/**"
       - ".github/workflows/desktop-release.yml"
 
@@ -43,7 +44,7 @@ jobs:
             echo "run_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --quiet "$PREV_TAG"..HEAD -- Cargo.toml Cargo.lock crates/wolr .github/workflows/desktop-release.yml; then
+          if git diff --quiet "$PREV_TAG"..HEAD -- Cargo.toml Cargo.lock crates/wol-tunnel crates/wolr .github/workflows/desktop-release.yml; then
             echo "No CLI changes since $PREV_TAG; skipping build."
             echo "run_build=false" >> "$GITHUB_OUTPUT"
           else

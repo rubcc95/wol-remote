@@ -1,7 +1,7 @@
 //! Minimal standalone Android JNI bridge for `dev.wolremote.WolVpnService`
-//! powered by `boringtun` (zero dependency on `wol-core` or `wol-app`).
+//! powered by the shared `wol-tunnel` (`boringtun`) crate.
 
-pub mod tunnel;
+pub use wol_tunnel::{self as tunnel, DecapAction, TunnelSession};
 
 #[cfg(target_os = "android")]
 pub mod android_vpn {

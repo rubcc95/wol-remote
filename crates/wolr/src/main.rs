@@ -4,23 +4,29 @@ mod api;
 mod config;
 mod keys;
 mod qr;
+mod tunnel;
 
 use anyhow::{bail, Context, Result};
 use api::WorkerClient;
 use clap::{Parser, Subcommand};
-use config::{build_invite_links, parse_pairing_input, AppConfig};
+use config::{build_invite_links, parse_pairing_input, AppConfig, DEFAULT_SERVER_WG_IP};
 use console::style;
 use indicatif::{ProgressBar, ProgressStyle};
 use keys::{SshKeypair, WgKeypair};
 use std::env;
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
+use tunnel::{is_direct_reachable, LocalTunnel, TunnelConfig};
 
 const PC_ALIAS: &str = "wolr-pc";
 const SSH_KEY_NAME: &str = "id_ed25519_wolr";
+const SSH_PORT: u16 = 22;
+const DIRECT_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -139,7 +145,7 @@ fn run() -> Result<()> {
     }
     if let Some(ref code) = cli.conf {
         let code_opt = (!code.is_empty()).then_some(code.as_str());
-        return cmd_conf(&mut cfg, &cfg_path, code_opt);
+        return cmd_conf(&mut cfg, &cfg_path, code_opt).map(|_| ());
     }
     if cli.status {
         return cmd_status(&cfg);
@@ -156,7 +162,7 @@ fn run() -> Result<()> {
         Some(Commands::Wake) => cmd_wake(&cfg),
         Some(Commands::Shutdown) => cmd_shutdown(&mut cfg, &cfg_path),
         Some(Commands::Conf { pairing_code }) => {
-            cmd_conf(&mut cfg, &cfg_path, pairing_code.as_deref())
+            cmd_conf(&mut cfg, &cfg_path, pairing_code.as_deref()).map(|_| ())
         }
         Some(Commands::Status) => cmd_status(&cfg),
         Some(Commands::Logs { limit }) => cmd_logs(&cfg, limit),
@@ -304,14 +310,128 @@ fn cmd_wake(cfg: &AppConfig) -> Result<()> {
     Ok(())
 }
 
+fn refresh_endpoint_ip(cfg: &mut AppConfig, cfg_path: &Path, client: &WorkerClient, token: &str) {
+    if let Ok(resp) = client.ip(token) {
+        if let Some(ip) = resp.ip.filter(|s| !s.trim().is_empty()) {
+            if cfg.endpoint_ip.as_deref() != Some(ip.as_str()) {
+                cfg.endpoint_ip = Some(ip);
+                let _ = cfg.save_to(cfg_path);
+            }
+        }
+    }
+}
+
+fn prepare_ssh_transport(
+    cfg: &mut AppConfig,
+    cfg_path: &Path,
+    client: &WorkerClient,
+    token: &str,
+    freshly_registered: bool,
+) -> Result<(Option<LocalTunnel>, Vec<String>)> {
+    let remote_ip: Ipv4Addr = DEFAULT_SERVER_WG_IP
+        .parse()
+        .context("invalid server WireGuard IP")?;
+    if is_direct_reachable(SocketAddr::from((remote_ip, SSH_PORT)), DIRECT_PROBE_TIMEOUT) {
+        return Ok((
+            None,
+            vec![
+                "-o".to_string(),
+                "ConnectTimeout=15".to_string(),
+                "-o".to_string(),
+                "ServerAliveInterval=15".to_string(),
+                "-o".to_string(),
+                "ServerAliveCountMax=3".to_string(),
+                PC_ALIAS.to_string(),
+            ],
+        ));
+    }
+
+    refresh_endpoint_ip(cfg, cfg_path, client, token);
+
+    let client_priv = cfg
+        .wg_private_b64
+        .clone()
+        .context("missing WireGuard private key; run: wolr --conf")?;
+    let client_wg_ip: Ipv4Addr = cfg
+        .wg_ip
+        .as_deref()
+        .context("missing WireGuard IP; run: wolr --conf")?
+        .parse()
+        .context("invalid WireGuard IP in config")?;
+    let server_pub = cfg
+        .server_wg_pub
+        .clone()
+        .context("missing server WireGuard public key; run: wolr --conf")?;
+    let endpoint_ip: IpAddr = cfg
+        .endpoint_ip
+        .as_deref()
+        .context("missing server public IP; ensure PC heartbeat is running")?
+        .trim()
+        .parse()
+        .context("invalid server endpoint IP in config")?;
+    let endpoint = SocketAddr::new(endpoint_ip, cfg.endpoint_port);
+
+    let key_path = home_dir()
+        .context("could not locate HOME/USERPROFILE")?
+        .join(".ssh")
+        .join(SSH_KEY_NAME);
+
+    let msg = if freshly_registered {
+        format!("Starting WireGuard tunnel ({endpoint}, waiting for server peer sync)...")
+    } else {
+        format!("Starting WireGuard tunnel ({endpoint})...")
+    };
+    let sp = make_spinner(&msg);
+    let tunnel = LocalTunnel::start(TunnelConfig {
+        client_priv_b64: client_priv,
+        client_wg_ip,
+        server_pub_b64: server_pub,
+        endpoint,
+        remote_ip,
+        remote_port: SSH_PORT,
+        handshake_timeout: HANDSHAKE_TIMEOUT,
+    })
+    .inspect_err(|_| sp.finish_and_clear())?;
+    sp.finish_and_clear();
+    ok_badge(&format!(
+        "WireGuard tunnel active ({client_wg_ip} → {remote_ip})"
+    ));
+
+    let args = vec![
+        "-o".to_string(),
+        format!("Port={}", tunnel.local_port()),
+        "-o".to_string(),
+        format!("HostKeyAlias={PC_ALIAS}"),
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+        "-o".to_string(),
+        "ConnectTimeout=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveInterval=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveCountMax=3".to_string(),
+        "-i".to_string(),
+        key_path.to_string_lossy().to_string(),
+        format!("{}@127.0.0.1", cfg.ssh_user),
+    ];
+    Ok((Some(tunnel), args))
+}
+
 fn cmd_shutdown(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
+    let token = require_token(cfg)?;
+    let client = WorkerClient::new(&cfg.worker_url)?;
+    let mut freshly_registered = false;
     if !is_ssh_configured_locally(cfg) {
         println!("{} Configuring local SSH environment...", style("➜").cyan());
-        cmd_conf(cfg, cfg_path, None)?;
+        freshly_registered = cmd_conf(cfg, cfg_path, None)?;
     }
+    let (_tunnel, mut args) =
+        prepare_ssh_transport(cfg, cfg_path, &client, &token, freshly_registered)?;
+    args.push("systemctl poweroff".to_string());
+
     let sp = make_spinner(&format!("Sending `systemctl poweroff` to {PC_ALIAS} over SSH..."));
     let output = Command::new("ssh")
-        .args([PC_ALIAS, "systemctl poweroff"])
+        .args(&args)
         .output()
         .context("failed to run 'ssh' command")?;
     sp.finish_and_clear();
@@ -427,7 +547,7 @@ fn cmd_login(
     }
 }
 
-fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>) -> Result<()> {
+fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>) -> Result<bool> {
     let token = require_token(cfg)?;
     let client = WorkerClient::new(&cfg.worker_url)?;
 
@@ -483,7 +603,7 @@ fn cmd_conf(cfg: &mut AppConfig, cfg_path: &Path, pairing_code_arg: Option<&str>
     let summary = cfg.prepare_desktop_env()?;
     ok_badge(&summary);
     info_kv("SSH alias", &style(format!("ssh {PC_ALIAS}")).cyan().to_string());
-    Ok(())
+    Ok(needs_registration)
 }
 
 fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
@@ -521,10 +641,14 @@ fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
         sp.finish_and_clear();
     }
 
+    let mut freshly_registered = false;
     if !is_ssh_configured_locally(cfg) {
         println!("{} Configuring local SSH environment...", style("➜").cyan());
-        cmd_conf(cfg, cfg_path, None)?;
+        freshly_registered = cmd_conf(cfg, cfg_path, None)?;
     }
+
+    let (_tunnel, ssh_args) =
+        prepare_ssh_transport(cfg, cfg_path, &client, &token, freshly_registered)?;
 
     let _ = client.log_ssh(&token, &format!("ssh {PC_ALIAS}"));
 
@@ -534,7 +658,7 @@ fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
         style(PC_ALIAS).bold()
     );
     let status = Command::new("ssh")
-        .arg(PC_ALIAS)
+        .args(&ssh_args)
         .status()
         .context("failed to run 'ssh' command")?;
     if !status.success() {

@@ -1,3 +1,7 @@
+//! Shared userspace WireGuard session backed by `boringtun::noise::Tunn`.
+//!
+//! Used by both `wol-vpn-jni` (Android `VpnService`) and `wolr` (desktop CLI).
+
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use boringtun::noise::{Tunn, TunnResult};
@@ -67,6 +71,11 @@ impl TunnelSession {
             _ => None,
         }
     }
+
+    /// Returns true once a WireGuard handshake has completed in this session.
+    pub fn has_handshake(&self) -> bool {
+        self.tunn.time_since_last_handshake().is_some()
+    }
 }
 
 #[cfg(test)]
@@ -87,5 +96,36 @@ mod tests {
         .unwrap();
         let pkt = sess.initiate_handshake().expect("expected handshake packet");
         assert!(!pkt.is_empty());
+        assert!(!sess.has_handshake());
+    }
+
+    #[test]
+    fn completes_handshake_between_two_sessions() {
+        let c_priv = StaticSecret::random_from_rng(OsRng);
+        let c_pub = PublicKey::from(&c_priv);
+        let s_priv = StaticSecret::random_from_rng(OsRng);
+        let s_pub = PublicKey::from(&s_priv);
+
+        let mut client = TunnelSession::new(
+            &STANDARD.encode(c_priv.to_bytes()),
+            &STANDARD.encode(s_pub.as_bytes()),
+        )
+        .unwrap();
+        let mut server = TunnelSession::new(
+            &STANDARD.encode(s_priv.to_bytes()),
+            &STANDARD.encode(c_pub.as_bytes()),
+        )
+        .unwrap();
+
+        let init = client.initiate_handshake().expect("init");
+        let resp = match server.decapsulate_udp(&init) {
+            DecapAction::WriteToNetwork(b) => b,
+            _ => panic!("expected handshake response"),
+        };
+        assert!(matches!(
+            client.decapsulate_udp(&resp),
+            DecapAction::WriteToNetwork(_) | DecapAction::Nothing
+        ));
+        assert!(client.has_handshake());
     }
 }
