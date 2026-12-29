@@ -20,6 +20,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -69,6 +72,10 @@ class MainActivity : Activity() {
     private lateinit var btnShareDeep: Button
     private lateinit var btnShareWeb: Button
     private lateinit var btnShareWolr: Button
+    private lateinit var btnLogs: Button
+    private lateinit var layoutLogs: LinearLayout
+    private lateinit var btnRefreshLogs: Button
+    private lateinit var tvLogsOutput: TextView
 
     // Views — integrated SSH terminal (automatic setup + VPN)
     private lateinit var tvSshBindStatus: TextView
@@ -181,6 +188,10 @@ class MainActivity : Activity() {
         btnShareDeep = findViewById(R.id.btnShareDeep)
         btnShareWeb = findViewById(R.id.btnShareWeb)
         btnShareWolr = findViewById(R.id.btnShareWolr)
+        btnLogs = findViewById(R.id.btnLogs)
+        layoutLogs = findViewById(R.id.layoutLogs)
+        btnRefreshLogs = findViewById(R.id.btnRefreshLogs)
+        tvLogsOutput = findViewById(R.id.tvLogsOutput)
 
         tvSshBindStatus = findViewById(R.id.tvSshBindStatus)
         btnQuickShutdown = findViewById(R.id.btnQuickShutdown)
@@ -213,6 +224,8 @@ class MainActivity : Activity() {
         btnShareDeep.setOnClickListener { shareText("WOL Remote invite (Android)", inviteDeepLink) }
         btnShareWeb.setOnClickListener { shareText("WOL Remote invite (web)", inviteWebUrl) }
         btnShareWolr.setOnClickListener { shareText("WOL Remote CLI command", inviteWolrCmd) }
+        btnLogs.setOnClickListener { toggleLogs() }
+        btnRefreshLogs.setOnClickListener { loadLogs() }
 
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }
@@ -274,6 +287,57 @@ class MainActivity : Activity() {
         sectionPanel.visibility = if (loggedIn) View.VISIBLE else View.GONE
         btnLogout.visibility = if (loggedIn) View.VISIBLE else View.GONE
         cardAdmin.visibility = if (loggedIn && prefs.admin) View.VISIBLE else View.GONE
+        if (!loggedIn || !prefs.admin) {
+            layoutLogs.visibility = View.GONE
+            btnLogs.text = "View logs"
+        }
+    }
+
+    private fun toggleLogs() {
+        val opening = layoutLogs.visibility != View.VISIBLE
+        layoutLogs.visibility = if (opening) View.VISIBLE else View.GONE
+        btnLogs.text = if (opening) "Hide logs" else "View logs"
+        if (opening) loadLogs()
+    }
+
+    private fun loadLogs() {
+        val token = prefs.token ?: return
+        val workerUrl = prefs.workerUrl
+        btnRefreshLogs.isEnabled = false
+        tvLogsOutput.text = "Loading…"
+
+        executor.execute {
+            try {
+                val logs = WorkerApi.getLogs(workerUrl, token, 50)
+                val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                val text = if (logs.isEmpty()) {
+                    "No logs yet."
+                } else {
+                    logs.joinToString("\n\n") { entry ->
+                        val ts = if (entry.createdAt > 0L) fmt.format(Date(entry.createdAt)) else ""
+                        val actor = entry.deviceName ?: entry.deviceId ?: "—"
+                        val detail = entry.detail?.let { " · $it" }.orEmpty()
+                        "$ts  [${entry.event}]\n$actor$detail"
+                    }
+                }
+                runOnUi {
+                    btnRefreshLogs.isEnabled = true
+                    tvLogsOutput.text = text
+                }
+            } catch (_: WorkerApi.UnauthorizedException) {
+                runOnUi {
+                    btnRefreshLogs.isEnabled = true
+                    prefs.clearAuth()
+                    tvLoginMessage.text = "Invalid admin key."
+                    renderScreen()
+                }
+            } catch (e: Exception) {
+                runOnUi {
+                    btnRefreshLogs.isEnabled = true
+                    tvLogsOutput.text = "Failed to load logs: ${e.message ?: "error"}"
+                }
+            }
+        }
     }
 
     private fun handleDeepLinkIntent(intent: Intent?) {

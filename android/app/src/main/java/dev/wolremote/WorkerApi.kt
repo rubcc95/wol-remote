@@ -42,6 +42,15 @@ object WorkerApi {
         val user: String,
     )
 
+    data class LogEntry(
+        val id: Long,
+        val event: String,
+        val deviceId: String?,
+        val deviceName: String?,
+        val detail: String?,
+        val createdAt: Long,
+    )
+
     fun getStatus(workerUrl: String, token: String): StatusResult {
         val body = request(workerUrl, "/status", "GET", token, null)
         val json = JSONObject(body)
@@ -151,6 +160,26 @@ object WorkerApi {
         } catch (_: Exception) {
             // Best-effort audit log.
         }
+    }
+
+    fun getLogs(workerUrl: String, token: String, limit: Int = 50): List<LogEntry> {
+        val body = request(workerUrl, "/logs?limit=$limit", "GET", token, null)
+        val arr = JSONObject(body).optJSONArray("logs") ?: return emptyList()
+        val out = ArrayList<LogEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out.add(
+                LogEntry(
+                    id = obj.optLong("id", 0L),
+                    event = obj.optString("event", "event"),
+                    deviceId = if (obj.isNull("device_id")) null else obj.optString("device_id").takeIf { it.isNotBlank() },
+                    deviceName = if (obj.isNull("device_name")) null else obj.optString("device_name").takeIf { it.isNotBlank() },
+                    detail = if (obj.isNull("detail")) null else obj.optString("detail").takeIf { it.isNotBlank() },
+                    createdAt = obj.optLong("created_at", 0L),
+                ),
+            )
+        }
+        return out
     }
 
     private fun request(

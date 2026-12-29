@@ -53,7 +53,6 @@ CREATE TABLE logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   event TEXT NOT NULL,
   device_id TEXT,
-  device_name TEXT,
   detail TEXT,
   created_at INTEGER NOT NULL
 );

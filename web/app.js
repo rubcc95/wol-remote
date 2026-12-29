@@ -72,6 +72,7 @@ function showView(notice) {
   if (!paired) {
     $("admin-actions").hidden = true;
     $("result").hidden = true;
+    $("logs-section").hidden = true;
   }
   if (notice) {
     $("pair-text").textContent = notice;
@@ -319,9 +320,72 @@ async function boot() {
   refresh();
 }
 
+async function loadLogs() {
+  const list = $("logs-list");
+  $("btn-logs-refresh").disabled = true;
+  list.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "logs-empty";
+  loading.textContent = "Loading…";
+  list.appendChild(loading);
+  try {
+    const { logs = [] } = await apiFetch("/logs?limit=50");
+    list.innerHTML = "";
+    if (logs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "logs-empty";
+      empty.textContent = "No logs yet.";
+      list.appendChild(empty);
+      return;
+    }
+    for (const entry of logs) {
+      const row = document.createElement("div");
+      row.className = "log-entry";
+
+      const meta = document.createElement("div");
+      meta.className = "log-meta";
+      const ev = document.createElement("span");
+      ev.className = "log-event";
+      ev.textContent = entry.event || "event";
+      const ts = document.createElement("span");
+      ts.textContent = entry.created_at
+        ? new Date(entry.created_at).toLocaleString()
+        : "";
+      meta.append(ev, ts);
+
+      const detail = document.createElement("div");
+      detail.className = "log-detail";
+      const actor = entry.device_name || entry.device_id || "—";
+      detail.textContent = entry.detail ? `${actor} · ${entry.detail}` : actor;
+
+      row.append(meta, detail);
+      list.appendChild(row);
+    }
+  } catch (e) {
+    if (e.message === "unauthorized") return;
+    list.innerHTML = "";
+    const err = document.createElement("div");
+    err.className = "logs-empty";
+    err.textContent = "Failed to load logs.";
+    list.appendChild(err);
+  } finally {
+    $("btn-logs-refresh").disabled = false;
+  }
+}
+
+function toggleLogs() {
+  const section = $("logs-section");
+  const opening = section.hidden;
+  section.hidden = !opening;
+  $("btn-logs").textContent = opening ? "Hide logs" : "View logs";
+  if (opening) loadLogs();
+}
+
 $("wake").addEventListener("click", sendWake);
 $("btn-invite").addEventListener("click", () => createInvite(false));
 $("btn-admin-access").addEventListener("click", () => createInvite(true));
+$("btn-logs").addEventListener("click", toggleLogs);
+$("btn-logs-refresh").addEventListener("click", loadLogs);
 $("btn-qr-web").addEventListener("click", () => {
   qrShowingWeb = true;
   renderQr();

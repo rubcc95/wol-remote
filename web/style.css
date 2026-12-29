@@ -132,6 +132,63 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   opacity: 0.55;
 }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+#logs-section {
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  text-align: left;
+  display: grid;
+  gap: 10px;
+}
+.logs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.logs-header button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+#logs-list {
+  display: grid;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+  font: 12px/1.4 ui-monospace, monospace;
+}
+.log-entry {
+  padding: 8px 10px;
+  border: 1px solid #2e3948;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.log-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.log-event {
+  color: var(--accent);
+  font-weight: 600;
+}
+.log-detail {
+  color: var(--text);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.logs-empty {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 8px 0;
+}
 form { display: grid; gap: 12px; text-align: left; }
 form p { margin: 0 0 8px; }
 input, form button { width: 100%; padding: 12px; border-radius: 10px; font: inherit; }

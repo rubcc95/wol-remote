@@ -130,13 +130,12 @@ async function recordLog(
   env: Env,
   event: string,
   deviceId: string | null,
-  deviceName: string | null,
   detail: string | null = null,
 ): Promise<void> {
   await env.DB.prepare(
-    "INSERT INTO logs (event, device_id, device_name, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO logs (event, device_id, detail, created_at) VALUES (?, ?, ?, ?)",
   )
-    .bind(event, deviceId, deviceName, detail, Date.now())
+    .bind(event, deviceId, detail, Date.now())
     .run();
 }
 
@@ -212,7 +211,7 @@ async function handleWake(env: Env, caller: Caller): Promise<Response> {
   await env.DB.prepare("UPDATE state SET seq = ?, seq_at = ? WHERE id = 1")
     .bind(crypto.randomUUID(), Date.now())
     .run();
-  await recordLog(env, "wake", caller.id, caller.name, null);
+  await recordLog(env, "wake", caller.id, null);
   return jsonResponse({ ok: true });
 }
 
@@ -257,7 +256,6 @@ async function handleCreateInvite(request: Request, env: Env, caller: Caller): P
     env,
     "invite_created",
     caller.id,
-    caller.name,
     `for=${name} role=${adminFlag ? "admin" : "device"}`,
   );
   return jsonResponse({ code, name, admin: adminFlag }, 201);
@@ -296,7 +294,6 @@ async function handleRedeemInvite(request: Request, env: Env): Promise<Response>
     env,
     "invite_redeemed",
     deviceId,
-    name,
     `role=${isAdmin ? "admin" : "device"}`,
   );
   return jsonResponse({ token, id: deviceId, name, admin: isAdmin });
@@ -313,17 +310,27 @@ async function handleLogSsh(request: Request, env: Env, caller: Caller): Promise
   } catch {
     // Empty body allowed.
   }
-  await recordLog(env, "ssh_connect", caller.id, caller.name, detail);
+  await recordLog(env, "ssh_connect", caller.id, detail);
   return jsonResponse({ ok: true });
 }
 
-/** Admin only: lists recent audit log entries. */
+/** Admin only: lists recent audit log entries (resolving device_name from devices). */
 async function handleGetLogs(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const rawLimit = Number(url.searchParams.get("limit") ?? "50");
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
   const { results } = await env.DB.prepare(
-    "SELECT id, event, device_id, device_name, detail, created_at FROM logs ORDER BY id DESC LIMIT ?",
+    `SELECT
+       l.id,
+       l.event,
+       l.device_id,
+       CASE WHEN l.device_id = 'admin' THEN 'admin' ELSE d.name END AS device_name,
+       l.detail,
+       l.created_at
+     FROM logs l
+     LEFT JOIN devices d ON substr(d.hash, 1, 12) = l.device_id
+     ORDER BY l.id DESC
+     LIMIT ?`,
   )
     .bind(limit)
     .all<LogRow>();
@@ -394,7 +401,7 @@ async function handleRedeemPairing(request: Request, env: Env): Promise<Response
     return jsonResponse({ error: "this WireGuard key is already registered" }, 409);
   }
 
-  await recordLog(env, "ssh_connect", null, name, `pair wg+ssh wg_ip=${wgIp}`);
+  await recordLog(env, "ssh_connect", null, `pair wg+ssh name=${name} wg_ip=${wgIp}`);
 
   const state = await env.DB.prepare("SELECT ip, wg_server_pub FROM state WHERE id = 1").first<StateRow>();
   return jsonResponse({
