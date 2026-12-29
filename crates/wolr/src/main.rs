@@ -527,7 +527,7 @@ fn print_remote_access_info(info: &TransportInfo, ssh_user: &str) {
     if info.background_daemon {
         info_kv(
             "Disconnect",
-            &style("wolr exit (keeps PC on) · wolr shutdown (powers off PC)")
+            &style("type 'exit' (or wolr exit) · close terminal window to keep tunnel open")
                 .dim()
                 .to_string(),
         );
@@ -979,6 +979,14 @@ fn cmd_connect(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
         .args(&info.ssh_args)
         .status()
         .context("failed to run 'ssh' command")?;
+
+    // Explicit `exit` / Ctrl+D in the remote shell returns a normal exit code (not killed by
+    // SIGHUP/terminal close and not SSH transport error 255): tear down the background tunnel.
+    let exited_voluntarily = status.code().is_some_and(|code| code != 255);
+    if exited_voluntarily && info.background_daemon && daemon::stop_daemon() {
+        ok_badge("Background tunnel disconnected (remote PC left running)");
+    }
+
     if !status.success() {
         std::process::exit(status.code().unwrap_or(1));
     }
