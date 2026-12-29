@@ -18,7 +18,7 @@ Client (Web / Android / wolr CLI)
 | Client | Location | Capabilities |
 | :--- | :--- | :--- |
 | **Web App (HTML/CSS/JS)** | [rubcc95.github.io/wol-remote](https://rubcc95.github.io/wol-remote/) | Everyone (including iOS): **Wake**, plus **Invite** / **Admin access** (with SVG QR toggle) for admins. No SSH or shutdown. |
-| **Android App (minimal Kotlin)** | Release `latest` (`vegadeo-remote.apk`) | **Wake**, **Invite** / **Admin access** with QR (admins), **Shutdown** over SSH (`shutdown -t 0`), and **built-in SSH terminal**. |
+| **Android App (minimal Kotlin)** | Release `latest` (`wol-remote.apk`) | **Wake**, **Invite** / **Admin access** with QR (admins), **Shutdown** over SSH (`shutdown -t 0`), and **built-in SSH terminal**. |
 | **`wolr` CLI (Rust)** | Release `latest` (Linux / Windows) | **Wake**, **Shutdown**, **Invite** / **Admin** QR in terminal, **Login**, **SSH setup**, and automatic wake + SSH on bare `wolr`. |
 | **Worker API** | Cloudflare Workers + D1 (`worker/`) | CORS-enabled REST endpoints (`/wake`, `/status`, `/seq`, `/invite`, `/redeem`, `/pair/*`, `/logs`). No static UI. |
 
@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 | `wolr --admin` | *(Admin)* Prints the **QR code**, **web URL**, and **deep link** with admin access to pair another device. |
 | `wolr --wake` | Sends a Wake-on-LAN request (`POST /wake`). |
 | `wolr --shutdown` | Powers off the PC directly over SSH (`shutdown -t 0`). |
-| `wolr --conf [pairing_code]` | Generates WireGuard/SSH keys, writes `wg0.conf`, `~/.ssh/id_ed25519_vegadeo`, and `Host wolr-pc` in `~/.ssh/config`. |
+| `wolr --conf [pairing_code]` | Generates WireGuard/SSH keys, writes `wg0.conf`, `~/.ssh/id_ed25519_wolr`, and `Host wolr-pc` in `~/.ssh/config`. |
 | `wolr --status` | Shows Raspberry Pi, PC, and pairing status. |
 | `wolr --help` | Shows help and available aliases. |
 
@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 
 ## Direct downloads (Release `latest`)
 
-- **Android APK (Kotlin):** `https://github.com/rubcc95/wol-remote/releases/download/latest/vegadeo-remote.apk`
+- **Android APK (Kotlin):** `https://github.com/rubcc95/wol-remote/releases/download/latest/wol-remote.apk`
 - **Linux CLI (`wolr`):** `https://github.com/rubcc95/wol-remote/releases/download/latest/wolr-linux-x86_64`
 - **Windows CLI (`wolr.exe`):** `https://github.com/rubcc95/wol-remote/releases/download/latest/wolr-windows-x86_64.exe`
 
@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 ## CI/CD (GitHub Actions)
 
 - **Desktop Releases (`desktop-release.yml`)**: builds `wolr` for Linux and Windows and publishes to `latest` (and `v*` tags).
-- **Android APK (`android-apk.yml`)**: builds the minimal Kotlin APK and publishes `vegadeo-remote.apk` to `latest` (and `v*` tags).
+- **Android APK (`android-apk.yml`)**: builds the minimal Kotlin APK and publishes `wol-remote.apk` to `latest` (and `v*` tags).
 - **GitHub Pages (`pages.yml`)**: deploys `web/` to `https://rubcc95.github.io/wol-remote/`.
 - **Cloudflare Worker (`worker-deploy.yml`)**: deploys `worker/` on changes or `v*` tags (requires repository secret `CLOUDFLARE_API_TOKEN`).
 

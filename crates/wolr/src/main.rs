@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const PC_ALIAS: &str = "wolr-pc";
-const SSH_KEY_NAME: &str = "id_ed25519_vegadeo";
+const SSH_KEY_NAME: &str = "id_ed25519_wolr";
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 

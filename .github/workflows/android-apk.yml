@@ -109,8 +109,8 @@ jobs:
         working-directory: android
         run: |
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../vegadeo-remote.apk
-          ls -lh ../vegadeo-remote.apk
+          cp app/build/outputs/apk/release/app-release.apk ../wol-remote.apk
+          ls -lh ../wol-remote.apk
 
       - name: Publish APK to GitHub Release
         env:
@@ -127,9 +127,9 @@ jobs:
             return 1
           }
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK with integrated boringtun VPN)." || true
-          upload_with_retry latest "vegadeo-remote.apk"
+          upload_with_retry latest "wol-remote.apk"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "WOL Remote $TAG" --generate-notes || true
-            upload_with_retry "$TAG" "vegadeo-remote.apk"
+            upload_with_retry "$TAG" "wol-remote.apk"
           fi

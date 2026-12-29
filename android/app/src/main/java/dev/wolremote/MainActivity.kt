@@ -657,7 +657,7 @@ class MainActivity : Activity() {
                 var sshPriv = prefs.sshPrivateKey
                 var sshPub = prefs.sshPublicKey
                 if (sshPriv.isNullOrBlank() || sshPub.isNullOrBlank()) {
-                    val kp = SshClient.generateKeypair("vegadeo-$deviceName")
+                    val kp = SshClient.generateKeypair("wol-remote-$deviceName")
                     sshPriv = kp.privateKeyOpenSsh
                     sshPub = kp.publicKeyOpenSsh
                     prefs.sshPrivateKey = sshPriv

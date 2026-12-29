@@ -147,7 +147,7 @@ impl AppConfig {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
                 }
-                let key_path = ssh_dir.join("id_ed25519_vegadeo");
+                let key_path = ssh_dir.join("id_ed25519_wolr");
                 fs::write(&key_path, priv_key)
                     .with_context(|| format!("writing {}", key_path.display()))?;
                 #[cfg(unix)]
@@ -156,7 +156,7 @@ impl AppConfig {
                     let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
                 }
                 if let Some(pub_key) = self.ssh_public_openssh.as_deref() {
-                    let pub_path = ssh_dir.join("id_ed25519_vegadeo.pub");
+                    let pub_path = ssh_dir.join("id_ed25519_wolr.pub");
                     let _ = fs::write(&pub_path, pub_key);
                 }
                 let ssh_cfg_path = ssh_dir.join("config");

@@ -26,7 +26,7 @@ object SshClient {
      * Genera un par de claves SSH. Intenta Ed25519 primero; si el JCA del dispositivo
      * (Android < 13) no lo soporta, usa ECDSA P-256 como respaldo compatible con API 26+.
      */
-    fun generateKeypair(comment: String = "vegadeo-android"): KeypairResult {
+    fun generateKeypair(comment: String = "wol-remote-android"): KeypairResult {
         val jsch = JSch()
         var algorithm = "Ed25519"
         val keyPair: KeyPair = try {
@@ -67,7 +67,7 @@ object SshClient {
         val jsch = JSch()
         val privBytes = privateKeyOpenSsh.toByteArray(Charsets.UTF_8)
         val pubBytes = publicKeyOpenSsh?.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
-        jsch.addIdentity("vegadeo", privBytes, pubBytes, null)
+        jsch.addIdentity("wol-remote", privBytes, pubBytes, null)
 
         val session = jsch.getSession(user.trim(), host.trim(), port)
         session.setConfig("StrictHostKeyChecking", "no")
