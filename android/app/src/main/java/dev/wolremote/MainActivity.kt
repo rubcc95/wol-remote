@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     private var lastPcOnline: Boolean = false
     private var sshConnected: Boolean = false
     private var vpnStarted: Boolean = false
+    private var shellSession: SshClient.InteractiveShell? = null
     private var pendingSshCommand: String? = null
     private var inviteWebUrl: String = ""
     private var inviteDeepLink: String = ""
@@ -139,6 +140,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        shellSession?.close()
+        shellSession = null
         mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
         super.onDestroy()
@@ -271,6 +274,8 @@ class MainActivity : Activity() {
     }
 
     private fun disconnectSsh() {
+        shellSession?.close()
+        shellSession = null
         stopVpnService()
         sshConnected = false
         wakeSentAtMs = null
@@ -868,45 +873,48 @@ class MainActivity : Activity() {
         val token = prefs.token
         val workerUrl = prefs.workerUrl
 
-        appendTerminal("\n$ $command\n")
         btnRunCmd.isEnabled = false
-
         executor.execute {
-            if (!token.isNullOrBlank()) {
-                WorkerApi.logSsh(workerUrl, token, "android ssh: $command")
-            }
             try {
-                val res = SshClient.execCommand(
+                val active = shellSession
+                if (active != null && active.isConnected()) {
+                    active.sendLine(command)
+                    runOnUi { btnRunCmd.isEnabled = true }
+                    return@execute
+                }
+
+                if (!token.isNullOrBlank()) {
+                    WorkerApi.logSsh(workerUrl, token, "android ssh: shell")
+                }
+
+                val shell = SshClient.InteractiveShell(
                     host = host,
                     port = port,
                     user = user,
                     privateKeyOpenSsh = privKey,
                     publicKeyOpenSsh = pubKey,
-                    command = command,
+                    onOutput = { text ->
+                        runOnUi { appendTerminal(text) }
+                    },
+                    onClosed = {
+                        runOnUi {
+                            shellSession = null
+                            appendTerminal("\n[ssh] Shell closed.\n")
+                        }
+                    },
                 )
+                shell.connect(timeoutMs = 10_000)
+                shellSession = shell
                 runOnUi {
                     sshConnected = true
                     lastPcOnline = true
                     btnRunCmd.isEnabled = true
                     updatePrimaryButtonLabel()
                     renderPcStatus(lastPcOnline, null)
-                    val sb = StringBuilder()
-                    if (res.stdout.isNotEmpty()) {
-                        sb.append(res.stdout)
-                        if (!res.stdout.endsWith("\n")) sb.append('\n')
-                    }
-                    if (res.stderr.isNotEmpty()) {
-                        sb.append("[stderr] ").append(res.stderr)
-                        if (!res.stderr.endsWith("\n")) sb.append('\n')
-                    }
-                    if (res.exitStatus != 0) {
-                        sb.append("[exit ").append(res.exitStatus).append("]\n")
-                    } else if (res.stdout.isEmpty() && res.stderr.isEmpty()) {
-                        sb.append("[ok]\n")
-                    }
-                    appendTerminal(sb.toString())
-                    showStatusMessage("SSH connected ($host).")
+                    showStatusMessage("Interactive SSH connected ($host).")
                 }
+                Thread.sleep(250)
+                shell.sendLine(command)
             } catch (e: Exception) {
                 runOnUi {
                     sshConnected = false

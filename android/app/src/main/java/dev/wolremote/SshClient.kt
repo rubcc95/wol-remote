@@ -1,9 +1,13 @@
 package dev.wolremote
 
 import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.KeyPair
+import com.jcraft.jsch.Session
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Cliente SSH directo basado en com.github.mwiede:jsch (soporta claves Ed25519 y ECDSA).
@@ -126,4 +130,102 @@ object SshClient {
             }
         }
     }
+
+    /**
+     * Persistent interactive SSH shell with PTY (supports `sudo` password prompts,
+     * persistent `cd`, and live streaming output).
+     */
+    class InteractiveShell(
+        private val host: String,
+        private val port: Int,
+        private val user: String,
+        private val privateKeyOpenSsh: String,
+        private val publicKeyOpenSsh: String?,
+        private val onOutput: (String) -> Unit,
+        private val onClosed: () -> Unit,
+    ) {
+        private var session: Session? = null
+        private var channel: ChannelShell? = null
+        private var stdin: OutputStream? = null
+        private var readerThread: Thread? = null
+        private val closed = AtomicBoolean(false)
+
+        fun isConnected(): Boolean =
+            !closed.get() && (channel?.isConnected == true) && (session?.isConnected == true)
+
+        fun connect(timeoutMs: Int = 10_000) {
+            val jsch = JSch()
+            val privBytes = privateKeyOpenSsh.toByteArray(Charsets.UTF_8)
+            val pubBytes = publicKeyOpenSsh?.takeIf { it.isNotBlank() }?.toByteArray(Charsets.UTF_8)
+            jsch.addIdentity("wol-remote", privBytes, pubBytes, null)
+
+            val sess = jsch.getSession(user.trim(), host.trim(), port)
+            sess.setConfig("StrictHostKeyChecking", "no")
+            sess.setConfig("PreferredAuthentications", "publickey")
+            sess.timeout = timeoutMs
+            sess.connect(timeoutMs)
+
+            val ch = sess.openChannel("shell") as ChannelShell
+            ch.setPty(true)
+            ch.setPtyType("dumb", 80, 24, 640, 480)
+            val input = ch.inputStream
+            val output = ch.outputStream
+            ch.connect(timeoutMs)
+
+            session = sess
+            channel = ch
+            stdin = output
+
+            readerThread = Thread({
+                val buf = ByteArray(4096)
+                try {
+                    while (!closed.get()) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n > 0) {
+                            val raw = String(buf, 0, n, Charsets.UTF_8)
+                            val clean = stripAnsi(raw)
+                            if (clean.isNotEmpty()) onOutput(clean)
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    close()
+                    onClosed()
+                }
+            }, "wol-ssh-shell-rx")
+            readerThread?.start()
+        }
+
+        fun sendLine(line: String) {
+            val out = stdin ?: return
+            out.write((line + "\n").toByteArray(Charsets.UTF_8))
+            out.flush()
+        }
+
+        fun close() {
+            if (closed.getAndSet(true)) return
+            try {
+                stdin?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                channel?.disconnect()
+            } catch (_: Exception) {
+            }
+            try {
+                session?.disconnect()
+            } catch (_: Exception) {
+            }
+            readerThread?.interrupt()
+            stdin = null
+            channel = null
+            session = null
+            readerThread = null
+        }
+    }
+
+    private val ANSI_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]|\\u001B\\][^\\u0007]*\\u0007|\\r")
+
+    private fun stripAnsi(text: String): String = ANSI_REGEX.replace(text, "")
 }
