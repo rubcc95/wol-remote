@@ -32,6 +32,7 @@ let pollTimer;
 let qrShowingWeb = true;
 let lastDeepLink = "";
 let lastWebUrl = "";
+let lastWolrCmd = "";
 
 function formatAgo(s) {
   if (s < 60) return `${s}s`;
@@ -173,54 +174,57 @@ function renderQr() {
   $("btn-qr-deep").classList.toggle("inactive", qrShowingWeb);
 }
 
-function showLinks(deepLink, webUrl, showWeb = true) {
+function showLinks(deepLink, webUrl, wolrCmd, showWeb = true) {
   lastDeepLink = deepLink;
   lastWebUrl = webUrl;
+  lastWolrCmd = wolrCmd;
   qrShowingWeb = showWeb;
   $("result").hidden = false;
-  $("result-deeplink").value = deepLink;
-  $("result-web").value = webUrl;
-  $("btn-copy-deeplink").textContent = "Copy deep link";
-  $("btn-copy-web").textContent = "Copy web URL";
+  $("btn-copy-deeplink").textContent = "Copy Android Link";
+  $("btn-copy-web").textContent = "Copy Web URL";
+  $("btn-copy-wolr").textContent = "Copy wolr command";
   renderQr();
 }
 
-async function createInvite() {
+async function createInvite(isAdmin = false) {
+  const label = isAdmin ? "Name for the new admin device:" : "Name for the new device:";
+  const raw = prompt(label, "");
+  if (raw === null) return;
+  const name = raw.trim();
+  if (!name) {
+    $("message").textContent = "A device name is required.";
+    return;
+  }
   $("btn-invite").disabled = true;
+  $("btn-admin-access").disabled = true;
   try {
-    const { code } = await apiFetch("/invite", "POST");
+    const { code } = await apiFetch("/invite", "POST", { name, admin: isAdmin });
     const encUrl = encodeURIComponent(WORKER_URL);
     const encCode = encodeURIComponent(code);
     const deepLink = `wolremote://pair?url=${encUrl}&code=${encCode}`;
     const webUrl = `${DEFAULT_WEB_URL}/#worker=${encUrl}&invite=${encCode}`;
-    showLinks(deepLink, webUrl, true);
+    const wolrCmd = `wolr login ${WORKER_URL} ${code}`;
+    showLinks(deepLink, webUrl, wolrCmd, true);
+    $("message").textContent = isAdmin
+      ? `One-time admin invite created for "${name}".`
+      : `One-time invite created for "${name}".`;
   } catch (e) {
     if (e.message !== "unauthorized") $("message").textContent = "Failed to create invite.";
   } finally {
     $("btn-invite").disabled = false;
+    $("btn-admin-access").disabled = false;
   }
 }
 
-function showAdminAccess() {
-  const token = localStorage.getItem(STORAGE_KEY);
-  if (!token) return;
-  const encUrl = encodeURIComponent(WORKER_URL);
-  const encToken = encodeURIComponent(token);
-  const deepLink = `wolremote://pair?url=${encUrl}&code=${encToken}&admin=1`;
-  const webUrl = `${DEFAULT_WEB_URL}/#worker=${encUrl}&key=${encToken}`;
-  showLinks(deepLink, webUrl, false);
-  $("message").textContent = "Admin access link: do not share it with third parties.";
-}
-
-async function copyField(textareaId, buttonId, defaultText) {
-  const el = $(textareaId);
+async function copyText(value, buttonId, defaultText) {
+  if (!value) return;
   try {
-    await navigator.clipboard.writeText(el.value);
+    await navigator.clipboard.writeText(value);
     $(buttonId).textContent = "Copied";
     setTimeout(() => ($(buttonId).textContent = defaultText), 2000);
   } catch {
-    el.select();
-    $(buttonId).textContent = "Select and copy";
+    $(buttonId).textContent = "Copy failed";
+    setTimeout(() => ($(buttonId).textContent = defaultText), 2000);
   }
 }
 
@@ -321,8 +325,8 @@ async function boot() {
 }
 
 $("wake").addEventListener("click", sendWake);
-$("btn-invite").addEventListener("click", createInvite);
-$("btn-admin-access").addEventListener("click", showAdminAccess);
+$("btn-invite").addEventListener("click", () => createInvite(false));
+$("btn-admin-access").addEventListener("click", () => createInvite(true));
 $("btn-qr-web").addEventListener("click", () => {
   qrShowingWeb = true;
   renderQr();
@@ -332,10 +336,13 @@ $("btn-qr-deep").addEventListener("click", () => {
   renderQr();
 });
 $("btn-copy-deeplink").addEventListener("click", () =>
-  copyField("result-deeplink", "btn-copy-deeplink", "Copy deep link"),
+  copyText(lastDeepLink, "btn-copy-deeplink", "Copy Android Link"),
 );
 $("btn-copy-web").addEventListener("click", () =>
-  copyField("result-web", "btn-copy-web", "Copy web URL"),
+  copyText(lastWebUrl, "btn-copy-web", "Copy Web URL"),
+);
+$("btn-copy-wolr").addEventListener("click", () =>
+  copyText(lastWolrCmd, "btn-copy-wolr", "Copy wolr command"),
 );
 document.addEventListener("visibilitychange", refresh);
 window.addEventListener("hashchange", boot);

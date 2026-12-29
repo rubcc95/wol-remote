@@ -351,8 +351,14 @@ fn cmd_invite(cfg: &AppConfig, name: &str, is_admin: bool) -> Result<()> {
     println!();
     info_kv("Name", name);
     info_kv("Role", if is_admin { "admin" } else { "device" });
-    info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
     info_kv("Android", &style(&deep_link).green().to_string());
+    info_kv("Web", &style(&web_url).cyan().to_string());
+    info_kv(
+        "CLI",
+        &style(format!("wolr login {} {code}", cfg.worker_url))
+            .magenta()
+            .to_string(),
+    );
     Ok(())
 }
 
@@ -377,8 +383,14 @@ fn cmd_admin_access(cfg: &AppConfig) -> Result<()> {
     let qr_text = qr::render_terminal_qr(&deep_link)?;
     print!("{qr_text}");
     println!();
-    info_kv("Web (iOS)", &style(&web_url).cyan().to_string());
     info_kv("Android", &style(&deep_link).green().to_string());
+    info_kv("Web", &style(&web_url).cyan().to_string());
+    info_kv(
+        "CLI",
+        &style(format!("wolr login {} {token}", cfg.worker_url))
+            .magenta()
+            .to_string(),
+    );
     Ok(())
 }
 

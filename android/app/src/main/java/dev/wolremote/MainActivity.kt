@@ -65,12 +65,9 @@ class MainActivity : Activity() {
     private lateinit var ivQrCode: ImageView
     private lateinit var btnQrWeb: Button
     private lateinit var btnQrDeep: Button
-    private lateinit var tvWebUrl: TextView
-    private lateinit var btnCopyWeb: Button
-    private lateinit var btnShareWeb: Button
-    private lateinit var tvDeepLink: TextView
     private lateinit var btnCopyDeep: Button
-    private lateinit var btnShareDeep: Button
+    private lateinit var btnCopyWeb: Button
+    private lateinit var btnCopyWolr: Button
 
     // Views — integrated SSH terminal (automatic setup + VPN)
     private lateinit var tvSshBindStatus: TextView
@@ -91,6 +88,7 @@ class MainActivity : Activity() {
     private var pendingSshCommand: String? = null
     private var inviteWebUrl: String = ""
     private var inviteDeepLink: String = ""
+    private var inviteWolrCmd: String = ""
     private var qrShowingWeb: Boolean = true
     private var isResumed: Boolean = false
     @Volatile
@@ -178,12 +176,9 @@ class MainActivity : Activity() {
         ivQrCode = findViewById(R.id.ivQrCode)
         btnQrWeb = findViewById(R.id.btnQrWeb)
         btnQrDeep = findViewById(R.id.btnQrDeep)
-        tvWebUrl = findViewById(R.id.tvWebUrl)
-        btnCopyWeb = findViewById(R.id.btnCopyWeb)
-        btnShareWeb = findViewById(R.id.btnShareWeb)
-        tvDeepLink = findViewById(R.id.tvDeepLink)
         btnCopyDeep = findViewById(R.id.btnCopyDeep)
-        btnShareDeep = findViewById(R.id.btnShareDeep)
+        btnCopyWeb = findViewById(R.id.btnCopyWeb)
+        btnCopyWolr = findViewById(R.id.btnCopyWolr)
 
         tvSshBindStatus = findViewById(R.id.tvSshBindStatus)
         btnQuickShutdown = findViewById(R.id.btnQuickShutdown)
@@ -203,8 +198,8 @@ class MainActivity : Activity() {
         btnWake.setOnClickListener { connectFlow("uptime") }
         btnShutdown.setOnClickListener { confirmShutdown() }
 
-        btnCreateInvite.setOnClickListener { createInvite() }
-        btnAdminAccess.setOnClickListener { showAdminAccess() }
+        btnCreateInvite.setOnClickListener { promptAndCreateInvite(isAdmin = false) }
+        btnAdminAccess.setOnClickListener { promptAndCreateInvite(isAdmin = true) }
         btnQrWeb.setOnClickListener {
             qrShowingWeb = true
             renderQr()
@@ -213,10 +208,9 @@ class MainActivity : Activity() {
             qrShowingWeb = false
             renderQr()
         }
+        btnCopyDeep.setOnClickListener { copyToClipboard("Android Link", inviteDeepLink) }
         btnCopyWeb.setOnClickListener { copyToClipboard("Web URL", inviteWebUrl) }
-        btnShareWeb.setOnClickListener { shareText("Vegadeo Remote invite (web)", inviteWebUrl) }
-        btnCopyDeep.setOnClickListener { copyToClipboard("Android deep link", inviteDeepLink) }
-        btnShareDeep.setOnClickListener { shareText("Vegadeo Remote invite (Android)", inviteDeepLink) }
+        btnCopyWolr.setOnClickListener { copyToClipboard("wolr command", inviteWolrCmd) }
 
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }
@@ -570,45 +564,52 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showAdminAccess() {
-        val token = prefs.token ?: return
-        if (!prefs.admin) {
-            toast("Admin access required")
-            return
+    private fun promptAndCreateInvite(isAdmin: Boolean) {
+        val input = EditText(this).apply {
+            hint = if (isAdmin) "Admin device name" else "Device name"
+            setSingleLine(true)
         }
-        val links = PairingParser.buildAdminLinks(prefs.workerUrl, token)
-        inviteWebUrl = links.webUrl
-        inviteDeepLink = links.deepLink
-        tvWebUrl.text = inviteWebUrl
-        tvDeepLink.text = inviteDeepLink
-        layoutInviteResult.visibility = View.VISIBLE
-        qrShowingWeb = false
-        renderQr()
-        toast("Admin QR and links ready (do not share)")
+        AlertDialog.Builder(this)
+            .setTitle(if (isAdmin) "New admin invite" else "New invite")
+            .setMessage("Enter a name for the device:")
+            .setView(input)
+            .setPositiveButton("Create") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) {
+                    toast("Device name is required")
+                } else {
+                    createInvite(name, isAdmin)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
-    private fun createInvite() {
+    private fun createInvite(name: String, isAdmin: Boolean) {
         val token = prefs.token ?: return
         val workerUrl = prefs.workerUrl
         btnCreateInvite.isEnabled = false
+        btnAdminAccess.isEnabled = false
 
         executor.execute {
             try {
-                val code = WorkerApi.createInvite(workerUrl, token, name = "device", isAdmin = false)
+                val code = WorkerApi.createInvite(workerUrl, token, name = name, isAdmin = isAdmin)
                 val links = PairingParser.buildInviteLinks(workerUrl, code)
                 runOnUi {
                     btnCreateInvite.isEnabled = true
+                    btnAdminAccess.isEnabled = true
                     inviteWebUrl = links.webUrl
                     inviteDeepLink = links.deepLink
-                    tvWebUrl.text = inviteWebUrl
-                    tvDeepLink.text = inviteDeepLink
+                    inviteWolrCmd = "wolr login $workerUrl $code"
                     layoutInviteResult.visibility = View.VISIBLE
                     qrShowingWeb = true
                     renderQr()
+                    toast(if (isAdmin) "Admin invite created for $name" else "Invite created for $name")
                 }
             } catch (_: WorkerApi.UnauthorizedException) {
                 runOnUi {
                     btnCreateInvite.isEnabled = true
+                    btnAdminAccess.isEnabled = true
                     prefs.clearAuth()
                     tvLoginMessage.text = "Invalid admin key."
                     renderScreen()
@@ -616,6 +617,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 runOnUi {
                     btnCreateInvite.isEnabled = true
+                    btnAdminAccess.isEnabled = true
                     toast("Failed to create invite: ${e.message ?: "error"}")
                 }
             }
