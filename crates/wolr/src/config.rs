@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_WEB_URL: &str = "https://rubcc95.github.io/wol-remote";
 pub const DEFAULT_SERVER_WG_IP: &str = "10.10.0.1";
 pub const DEFAULT_SSH_USER: &str = "hagans";
+pub const TUNNEL_ALIAS: &str = "wolr-tunnel";
+pub const DEFAULT_TUNNEL_PORT: u16 = 51822;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -110,6 +112,38 @@ impl AppConfig {
         )
     }
 
+    /// Renders the `~/.ssh/config` block for connecting through the active userspace tunnel
+    /// (`ssh wolr-tunnel`, `sftp://wolr-tunnel/`, VS Code Remote-SSH, Zed, etc.).
+    pub fn render_tunnel_ssh_config(&self, identity_path: &str, local_port: u16) -> String {
+        format!(
+            "Host {TUNNEL_ALIAS}\n    HostName 127.0.0.1\n    Port {local_port}\n    User {}\n    IdentityFile {identity_path}\n    HostKeyAlias wolr-pc\n    StrictHostKeyChecking accept-new\n",
+            self.ssh_user
+        )
+    }
+
+    /// Ensures `Host wolr-tunnel` is present in `~/.ssh/config` and points to `local_port`.
+    pub fn ensure_tunnel_ssh_alias(&self, local_port: u16) -> Result<()> {
+        let Some(home_dir) = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+        else {
+            return Ok(());
+        };
+        let ssh_dir = home_dir.join(".ssh");
+        if !ssh_dir.is_dir() {
+            return Ok(());
+        }
+        let key_path = ssh_dir.join("id_ed25519_wolr");
+        let ssh_cfg_path = ssh_dir.join("config");
+        let existing = fs::read_to_string(&ssh_cfg_path).unwrap_or_default();
+        let block = self.render_tunnel_ssh_config(&key_path.to_string_lossy(), local_port);
+        let updated = upsert_ssh_host_block(&existing, TUNNEL_ALIAS, &block);
+        if updated != existing {
+            fs::write(&ssh_cfg_path, updated)?;
+        }
+        Ok(())
+    }
+
     /// Prepares the local desktop environment in one step:
     /// saves base config, writes `wg0.conf` if WireGuard data is present,
     /// and writes the SSH key + `Host wolr-pc` entry in `~/.ssh/config`.
@@ -161,8 +195,9 @@ impl AppConfig {
                 }
                 let ssh_cfg_path = ssh_dir.join("config");
                 let existing = fs::read_to_string(&ssh_cfg_path).unwrap_or_default();
-                if !existing.contains("Host wolr-pc") {
-                    let mut next = existing;
+                let mut next = existing;
+                let mut changed = false;
+                if !next.contains("Host wolr-pc") {
                     if !next.is_empty() && !next.ends_with('\n') {
                         next.push('\n');
                     }
@@ -170,6 +205,22 @@ impl AppConfig {
                         next.push('\n');
                     }
                     next.push_str(&self.render_ssh_config(&key_path.to_string_lossy()));
+                    changed = true;
+                }
+                if !next.contains(&format!("Host {TUNNEL_ALIAS}")) {
+                    if !next.is_empty() && !next.ends_with('\n') {
+                        next.push('\n');
+                    }
+                    if !next.is_empty() {
+                        next.push('\n');
+                    }
+                    next.push_str(&self.render_tunnel_ssh_config(
+                        &key_path.to_string_lossy(),
+                        DEFAULT_TUNNEL_PORT,
+                    ));
+                    changed = true;
+                }
+                if changed {
                     fs::write(&ssh_cfg_path, next)?;
                 }
                 actions.push(format!("SSH: {}", key_path.display()));
@@ -178,6 +229,49 @@ impl AppConfig {
 
         Ok(format!("Environment ready.\n{}", actions.join("\n")))
     }
+}
+
+/// Replaces an existing `Host <alias>` block in an SSH config file, or appends it if missing.
+pub fn upsert_ssh_host_block(existing: &str, alias: &str, new_block: &str) -> String {
+    let header = format!("Host {alias}");
+    let lines: Vec<&str> = existing.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut replaced = false;
+
+    while i < lines.len() {
+        if lines[i].trim() == header {
+            if !replaced {
+                out.push(new_block.trim_end_matches('\n'));
+                replaced = true;
+            }
+            i += 1;
+            while i < lines.len() {
+                let trimmed = lines[i].trim();
+                if trimmed.starts_with("Host ") || trimmed.starts_with("Match ") {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        out.push(lines[i]);
+        i += 1;
+    }
+
+    let mut result = out.join("\n");
+    if !replaced {
+        if !result.is_empty() && !result.ends_with('\n') {
+            result.push('\n');
+        }
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str(new_block);
+    } else if !result.ends_with('\n') {
+        result.push('\n');
+    }
+    result
 }
 
 /// Builds the pair of invite links: `(android_deep_link, web_url)`.

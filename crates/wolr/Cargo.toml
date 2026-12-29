@@ -23,3 +23,6 @@ smoltcp = { version = "0.12", default-features = false, features = ["std", "medi
 ssh-key = { version = "0.6", features = ["ed25519", "rand_core"] }
 wol-tunnel = { path = "../wol-tunnel" }
 x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

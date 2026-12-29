@@ -4,7 +4,7 @@
 //! requiring zero root/Administrator privileges and no external WireGuard installation.
 
 use anyhow::{bail, Context, Result};
-use smoltcp::iface::{Config as IfaceConfig, Interface, SocketSet};
+use smoltcp::iface::{Config as IfaceConfig, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{self, Device, DeviceCapabilities, Medium};
 use smoltcp::socket::tcp::{self, State as TcpState};
 use smoltcp::time::Instant as SmolInstant;
@@ -21,8 +21,11 @@ use wol_tunnel::{DecapAction, TunnelSession};
 const TUNNEL_MTU: usize = 1280;
 const TCP_BUF_SIZE: usize = 65536;
 const UDP_BUF_SIZE: usize = 2048;
+const MAX_CONCURRENT_RELAYS: usize = 32;
 const TIMER_INTERVAL: Duration = Duration::from_millis(250);
 const HANDSHAKE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
+pub const DEFAULT_LOCAL_PORT: u16 = 51822;
 
 #[derive(Debug, Clone)]
 pub struct TunnelConfig {
@@ -32,6 +35,7 @@ pub struct TunnelConfig {
     pub endpoint: SocketAddr,
     pub remote_ip: Ipv4Addr,
     pub remote_port: u16,
+    pub preferred_local_port: Option<u16>,
     pub handshake_timeout: Duration,
 }
 
@@ -45,8 +49,12 @@ pub struct LocalTunnel {
 
 impl LocalTunnel {
     pub fn start(cfg: TunnelConfig) -> Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .context("failed to bind local TCP listener for WireGuard relay")?;
+        let listener = match cfg.preferred_local_port {
+            Some(port) => TcpListener::bind(("127.0.0.1", port))
+                .or_else(|_| TcpListener::bind("127.0.0.1:0")),
+            None => TcpListener::bind("127.0.0.1:0"),
+        }
+        .context("failed to bind local TCP listener for WireGuard relay")?;
         let local_port = listener
             .local_addr()
             .context("failed to inspect local relay address")?
@@ -227,6 +235,7 @@ fn drain_tx(udp: &UdpSocket, session: &mut TunnelSession, tx_queue: &mut VecDequ
 }
 
 struct ActiveRelay {
+    handle: SocketHandle,
     stream: TcpStream,
     to_remote: Vec<u8>,
     to_remote_off: usize,
@@ -237,8 +246,9 @@ struct ActiveRelay {
 }
 
 impl ActiveRelay {
-    fn new(stream: TcpStream) -> Self {
+    fn new(handle: SocketHandle, stream: TcpStream) -> Self {
         Self {
+            handle,
             stream,
             to_remote: Vec::new(),
             to_remote_off: 0,
@@ -343,12 +353,8 @@ fn run_tunnel_loop(
     let _ = iface.routes_mut().add_default_ipv4_route(cfg.remote_ip);
 
     let mut sockets = SocketSet::new(vec![]);
-    let tcp_rx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]);
-    let tcp_tx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]);
-    let tcp_handle = sockets.add(tcp::Socket::new(tcp_rx, tcp_tx));
-
     let mut next_ephemeral: u16 = 40000 + (rand::random::<u16>() % 10000);
-    let mut active: Option<ActiveRelay> = None;
+    let mut relays: Vec<ActiveRelay> = Vec::new();
     let mut read_buf = [0u8; 16384];
 
     while !stop.load(Ordering::Relaxed) {
@@ -358,38 +364,45 @@ fn run_tunnel_loop(
         let smol_now = SmolInstant::from_millis(now_ms);
         iface.poll(smol_now, &mut device, &mut sockets);
 
-        if active.is_none() {
+        while relays.len() < MAX_CONCURRENT_RELAYS {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(true);
                     let _ = stream.set_nodelay(true);
-                    let sock = sockets.get_mut::<tcp::Socket>(tcp_handle);
-                    sock.abort();
+                    let tcp_rx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]);
+                    let tcp_tx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]);
+                    let handle = sockets.add(tcp::Socket::new(tcp_rx, tcp_tx));
                     let local_port = next_ephemeral;
                     next_ephemeral = if next_ephemeral >= 60000 {
                         40000
                     } else {
                         next_ephemeral + 1
                     };
-                    if sock
-                        .connect(
+                    let connected = {
+                        let sock = sockets.get_mut::<tcp::Socket>(handle);
+                        sock.connect(
                             iface.context(),
                             (cfg.remote_ip, cfg.remote_port),
                             local_port,
                         )
                         .is_ok()
-                    {
-                        active = Some(ActiveRelay::new(stream));
+                    };
+                    if connected {
+                        relays.push(ActiveRelay::new(handle, stream));
                         activity = true;
+                    } else {
+                        sockets.remove(handle);
                     }
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-                Err(_) => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => break,
             }
         }
 
-        if let Some(relay) = active.as_mut() {
-            let sock = sockets.get_mut::<tcp::Socket>(tcp_handle);
+        let mut idx = 0;
+        while idx < relays.len() {
+            let relay = &mut relays[idx];
+            let sock = sockets.get_mut::<tcp::Socket>(relay.handle);
             let mut close_relay = false;
 
             // Local TCP -> WireGuard TCP
@@ -461,8 +474,11 @@ fn run_tunnel_loop(
             }
 
             if close_relay {
+                let relay = relays.swap_remove(idx);
                 let _ = relay.stream.shutdown(Shutdown::Both);
-                active = None;
+                sockets.remove(relay.handle);
+            } else {
+                idx += 1;
             }
         }
 
@@ -577,6 +593,7 @@ mod tests {
             endpoint: srv_addr,
             remote_ip: server_ip,
             remote_port: echo_port,
+            preferred_local_port: None,
             handshake_timeout: Duration::from_secs(5),
         })
         .expect("tunnel should establish handshake");
@@ -594,6 +611,128 @@ mod tests {
         assert_eq!(got, payload);
 
         drop(stream);
+        drop(tunnel);
+        stop_srv.store(true, Ordering::Relaxed);
+        srv_handle.join().unwrap();
+    }
+
+    /// Verifies that multiple simultaneous TCP connections (e.g. interactive SSH + SFTP file
+    /// manager) can stream data concurrently through the same `LocalTunnel`.
+    #[test]
+    fn relays_multiple_concurrent_tcp_connections() {
+        let c_priv = StaticSecret::random_from_rng(OsRng);
+        let c_pub = PublicKey::from(&c_priv);
+        let s_priv = StaticSecret::random_from_rng(OsRng);
+        let s_pub = PublicKey::from(&s_priv);
+
+        let srv_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let srv_addr = srv_udp.local_addr().unwrap();
+        srv_udp.set_nonblocking(true).unwrap();
+
+        let mut srv_session = TunnelSession::new(
+            &STANDARD.encode(s_priv.to_bytes()),
+            &STANDARD.encode(c_pub.as_bytes()),
+        )
+        .unwrap();
+
+        let stop_srv = Arc::new(AtomicBool::new(false));
+        let stop_srv_bg = Arc::clone(&stop_srv);
+        let server_ip = Ipv4Addr::new(10, 10, 0, 1);
+        let client_ip = Ipv4Addr::new(10, 10, 0, 6);
+        let echo_port = 2223u16;
+
+        let srv_handle = thread::spawn(move || {
+            let start = Instant::now();
+            let mut dev = WgDevice::new();
+            let mut icfg = IfaceConfig::new(smoltcp::wire::HardwareAddress::Ip);
+            icfg.random_seed = 99;
+            let mut iface = Interface::new(icfg, &mut dev, SmolInstant::from_millis(0));
+            iface.update_ip_addrs(|addrs| {
+                let _ = addrs.push(IpCidr::new(IpAddress::Ipv4(server_ip), 32));
+            });
+            let _ = iface.routes_mut().add_default_ipv4_route(client_ip);
+            let mut sockets = SocketSet::new(vec![]);
+            let mut handles = Vec::new();
+            for _ in 0..2 {
+                let h = sockets.add(tcp::Socket::new(
+                    tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+                    tcp::SocketBuffer::new(vec![0u8; TCP_BUF_SIZE]),
+                ));
+                sockets.get_mut::<tcp::Socket>(h).listen(echo_port).unwrap();
+                handles.push(h);
+            }
+
+            let mut peer_addr: Option<SocketAddr> = None;
+            let mut buf = [0u8; UDP_BUF_SIZE];
+            while !stop_srv_bg.load(Ordering::Relaxed) {
+                while let Ok((n, src)) = srv_udp.recv_from(&mut buf) {
+                    peer_addr = Some(src);
+                    match srv_session.decapsulate_udp(&buf[..n]) {
+                        DecapAction::WriteToNetwork(out) => {
+                            let _ = srv_udp.send_to(&out, src);
+                        }
+                        DecapAction::WriteToTunnel(ip_pkt) => dev.rx_queue.push_back(ip_pkt),
+                        DecapAction::Nothing => {}
+                    }
+                }
+                let now = SmolInstant::from_millis(start.elapsed().as_millis() as i64);
+                iface.poll(now, &mut dev, &mut sockets);
+                for &h in &handles {
+                    let sock = sockets.get_mut::<tcp::Socket>(h);
+                    if sock.can_recv() && sock.can_send() {
+                        let mut data = Vec::new();
+                        let _ = sock.recv(|b| {
+                            data.extend_from_slice(b);
+                            (b.len(), ())
+                        });
+                        if !data.is_empty() {
+                            let _ = sock.send_slice(&data);
+                        }
+                    }
+                }
+                iface.poll(now, &mut dev, &mut sockets);
+                if let Some(addr) = peer_addr {
+                    while let Some(ip_pkt) = dev.tx_queue.pop_front() {
+                        if let Some(enc) = srv_session.encapsulate_ip(&ip_pkt) {
+                            let _ = srv_udp.send_to(&enc, addr);
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+
+        let tunnel = LocalTunnel::start(TunnelConfig {
+            client_priv_b64: STANDARD.encode(c_priv.to_bytes()),
+            client_wg_ip: client_ip,
+            server_pub_b64: STANDARD.encode(s_pub.as_bytes()),
+            endpoint: srv_addr,
+            remote_ip: server_ip,
+            remote_port: echo_port,
+            preferred_local_port: None,
+            handshake_timeout: Duration::from_secs(5),
+        })
+        .expect("tunnel should establish handshake");
+
+        let mut s1 = TcpStream::connect(("127.0.0.1", tunnel.local_port())).expect("connect 1");
+        let mut s2 = TcpStream::connect(("127.0.0.1", tunnel.local_port())).expect("connect 2");
+        s1.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        s2.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+
+        let p1 = b"ssh-terminal-stream";
+        let p2 = b"sftp-file-manager-stream";
+        s1.write_all(p1).unwrap();
+        s2.write_all(p2).unwrap();
+
+        let mut g1 = vec![0u8; p1.len()];
+        let mut g2 = vec![0u8; p2.len()];
+        s1.read_exact(&mut g1).unwrap();
+        s2.read_exact(&mut g2).unwrap();
+        assert_eq!(g1, p1);
+        assert_eq!(g2, p2);
+
+        drop(s1);
+        drop(s2);
         drop(tunnel);
         stop_srv.store(true, Ordering::Relaxed);
         srv_handle.join().unwrap();
