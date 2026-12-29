@@ -1,6 +1,7 @@
 # Keep Android entry points for this app.
 -keep class dev.wolremote.MainActivity { *; }
 -keep class dev.wolremote.WolVpnService { *; }
+-keep class dev.wolremote.WolDocumentsProvider { *; }
 
 # Modern JSch fork (com.github.mwiede:jsch) loads ciphers, KEX, signatures and
 # KeyPair implementations dynamically via Class.forName.

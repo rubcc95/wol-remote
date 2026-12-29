@@ -3,6 +3,7 @@ package dev.wolremote
 import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
@@ -65,6 +66,8 @@ class WolVpnService : VpnService() {
             stopTunnel()
             return
         }
+
+        notifyDocumentsRootsChanged()
 
         workerThread = Thread({
             val socket = DatagramSocket()
@@ -153,7 +156,18 @@ class WolVpnService : VpnService() {
             nativeDestroy(nativeHandle)
             nativeHandle = 0L
         }
+        notifyDocumentsRootsChanged()
         stopSelf()
+    }
+
+    private fun notifyDocumentsRootsChanged() {
+        try {
+            contentResolver.notifyChange(
+                DocumentsContract.buildRootsUri(WolDocumentsProvider.AUTHORITY),
+                null,
+            )
+        } catch (_: Exception) {
+        }
     }
 
     override fun onDestroy() {
