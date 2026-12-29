@@ -65,9 +65,9 @@ class MainActivity : Activity() {
     private lateinit var ivQrCode: ImageView
     private lateinit var btnQrWeb: Button
     private lateinit var btnQrDeep: Button
-    private lateinit var btnCopyDeep: Button
-    private lateinit var btnCopyWeb: Button
-    private lateinit var btnCopyWolr: Button
+    private lateinit var btnShareDeep: Button
+    private lateinit var btnShareWeb: Button
+    private lateinit var btnShareWolr: Button
 
     // Views — integrated SSH terminal (automatic setup + VPN)
     private lateinit var tvSshBindStatus: TextView
@@ -176,9 +176,9 @@ class MainActivity : Activity() {
         ivQrCode = findViewById(R.id.ivQrCode)
         btnQrWeb = findViewById(R.id.btnQrWeb)
         btnQrDeep = findViewById(R.id.btnQrDeep)
-        btnCopyDeep = findViewById(R.id.btnCopyDeep)
-        btnCopyWeb = findViewById(R.id.btnCopyWeb)
-        btnCopyWolr = findViewById(R.id.btnCopyWolr)
+        btnShareDeep = findViewById(R.id.btnShareDeep)
+        btnShareWeb = findViewById(R.id.btnShareWeb)
+        btnShareWolr = findViewById(R.id.btnShareWolr)
 
         tvSshBindStatus = findViewById(R.id.tvSshBindStatus)
         btnQuickShutdown = findViewById(R.id.btnQuickShutdown)
@@ -208,9 +208,9 @@ class MainActivity : Activity() {
             qrShowingWeb = false
             renderQr()
         }
-        btnCopyDeep.setOnClickListener { copyToClipboard("Android Link", inviteDeepLink) }
-        btnCopyWeb.setOnClickListener { copyToClipboard("Web URL", inviteWebUrl) }
-        btnCopyWolr.setOnClickListener { copyToClipboard("wolr command", inviteWolrCmd) }
+        btnShareDeep.setOnClickListener { shareText("Vegadeo Remote invite (Android)", inviteDeepLink) }
+        btnShareWeb.setOnClickListener { shareText("Vegadeo Remote invite (web)", inviteWebUrl) }
+        btnShareWolr.setOnClickListener { shareText("Vegadeo Remote CLI command", inviteWolrCmd) }
 
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }

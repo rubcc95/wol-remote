@@ -299,34 +299,34 @@
                     </LinearLayout>
 
                     <Button
-                        android:id="@+id/btnCopyDeep"
+                        android:id="@+id/btnShareDeep"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
                         android:layout_marginTop="12dp"
                         android:background="@drawable/bg_btn_secondary"
-                        android:text="Copy Android Link"
+                        android:text="Share Android Link"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
                     <Button
-                        android:id="@+id/btnCopyWeb"
+                        android:id="@+id/btnShareWeb"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_btn_secondary"
-                        android:text="Copy Web URL"
+                        android:text="Share Web URL"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
 
                     <Button
-                        android:id="@+id/btnCopyWolr"
+                        android:id="@+id/btnShareWolr"
                         android:layout_width="match_parent"
                         android:layout_height="40dp"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_btn_secondary"
-                        android:text="Copy wolr command"
+                        android:text="Share wolr command"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp" />
