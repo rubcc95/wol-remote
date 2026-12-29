@@ -557,7 +557,7 @@ class MainActivity : Activity() {
                         showStatusMessage("PC online — connected via SSH.")
                         if (firstAttempt.stdout.isNotBlank()) appendTerminal(firstAttempt.stdout.trimEnd() + "\n")
                         if (firstAttempt.stderr.isNotBlank()) appendTerminal("[stderr] " + firstAttempt.stderr.trimEnd() + "\n")
-                        if (firstAttempt.exitCode != 0) appendTerminal("[exit ${firstAttempt.exitCode}]\n")
+                        if (firstAttempt.exitStatus != 0) appendTerminal("[exit ${firstAttempt.exitStatus}]\n")
                     }
                     return@execute
                 }
@@ -609,7 +609,7 @@ class MainActivity : Activity() {
                     showStatusMessage("PC online — connected via SSH.")
                     if (res.stdout.isNotBlank()) appendTerminal(res.stdout.trimEnd() + "\n")
                     if (res.stderr.isNotBlank()) appendTerminal("[stderr] " + res.stderr.trimEnd() + "\n")
-                    if (res.exitCode != 0) appendTerminal("[exit ${res.exitCode}]\n")
+                    if (res.exitStatus != 0) appendTerminal("[exit ${res.exitStatus}]\n")
                 }
             } catch (_: WorkerApi.UnauthorizedException) {
                 runOnUi {
