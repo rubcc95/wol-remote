@@ -1,6 +1,6 @@
 {
-  "name": "Vegadeo Remote",
-  "short_name": "Vegadeo",
+  "name": "WOL Remote",
+  "short_name": "WOL",
   "lang": "en",
   "start_url": "./",
   "scope": "./",

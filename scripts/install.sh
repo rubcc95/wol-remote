@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs wolr (Vegadeo Remote CLI) on Linux from the latest GitHub release.
+# Installs wolr (WOL Remote CLI) on Linux from the latest GitHub release.
 set -euo pipefail
 
 REPO="${WOLR_REPO:-rubcc95/wol-remote}"

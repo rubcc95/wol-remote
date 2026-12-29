@@ -1,4 +1,4 @@
-# Vegadeo Remote (`wol-remote`)
+# WOL Remote (`wol-remote`)
 
 Wake, manage, and SSH into your home PC over the internet without opening router ports.
 
@@ -51,13 +51,13 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 
 | Command | Description |
 | :--- | :--- |
-| `wolr` | **All-in-one:** wakes the PC if offline and waits; runs `--conf` if SSH is not configured; then opens `ssh pc-casa`. |
+| `wolr` | **All-in-one:** wakes the PC if offline and waits; runs `--conf` if SSH is not configured; then opens `ssh wolr-pc`. |
 | `wolr --login <code\|url\|key>` | Pairs the device (as **admin** or **guest**). Accepts a raw key, `#invite=...`, `#...`, or `wolremote://pair?...`. |
 | `wolr --invite` | *(Admin)* Creates a one-time invite, renders the **QR code in terminal**, and prints both the **web URL** (iOS/browser) and **deep link** (Android). |
 | `wolr --admin` | *(Admin)* Prints the **QR code**, **web URL**, and **deep link** with admin access to pair another device. |
 | `wolr --wake` | Sends a Wake-on-LAN request (`POST /wake`). |
 | `wolr --shutdown` | Powers off the PC directly over SSH (`shutdown -t 0`). |
-| `wolr --conf [pairing_code]` | Generates WireGuard/SSH keys, writes `wg0.conf`, `~/.ssh/id_ed25519_vegadeo`, and `Host pc-casa` in `~/.ssh/config`. |
+| `wolr --conf [pairing_code]` | Generates WireGuard/SSH keys, writes `wg0.conf`, `~/.ssh/id_ed25519_vegadeo`, and `Host wolr-pc` in `~/.ssh/config`. |
 | `wolr --status` | Shows Raspberry Pi, PC, and pairing status. |
 | `wolr --help` | Shows help and available aliases. |
 

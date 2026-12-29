@@ -102,17 +102,17 @@ impl AppConfig {
         ))
     }
 
-    /// Renders the `~/.ssh/config` block for connecting with `ssh pc-casa`.
+    /// Renders the `~/.ssh/config` block for connecting with `ssh wolr-pc`.
     pub fn render_ssh_config(&self, identity_path: &str) -> String {
         format!(
-            "Host pc-casa\n    HostName {DEFAULT_SERVER_WG_IP}\n    User {}\n    IdentityFile {identity_path}\n",
+            "Host wolr-pc\n    HostName {DEFAULT_SERVER_WG_IP}\n    User {}\n    IdentityFile {identity_path}\n",
             self.ssh_user
         )
     }
 
     /// Prepares the local desktop environment in one step:
     /// saves base config, writes `wg0.conf` if WireGuard data is present,
-    /// and writes the SSH key + `Host pc-casa` entry in `~/.ssh/config`.
+    /// and writes the SSH key + `Host wolr-pc` entry in `~/.ssh/config`.
     pub fn prepare_desktop_env(&self) -> Result<String> {
         let cfg_path = Self::default_path();
         self.save_to(&cfg_path)?;
@@ -161,7 +161,7 @@ impl AppConfig {
                 }
                 let ssh_cfg_path = ssh_dir.join("config");
                 let existing = fs::read_to_string(&ssh_cfg_path).unwrap_or_default();
-                if !existing.contains("Host pc-casa") {
+                if !existing.contains("Host wolr-pc") {
                     let mut next = existing;
                     if !next.is_empty() && !next.ends_with('\n') {
                         next.push('\n');

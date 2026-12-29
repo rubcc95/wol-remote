@@ -107,10 +107,10 @@ jobs:
             done
             return 1
           }
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Vegadeo Remote (latest)" --notes "Compilaciones automáticas (wolr CLI para Linux/Windows y APK Android)." || true
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK)." || true
           upload_with_retry latest "${{ matrix.asset_name }}"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
-            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Vegadeo Remote $TAG" --generate-notes || true
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "WOL Remote $TAG" --generate-notes || true
             upload_with_retry "$TAG" "${{ matrix.asset_name }}"
           fi

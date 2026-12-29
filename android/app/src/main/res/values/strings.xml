@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Vegadeo Remote</string>
+    <string name="app_name">WOL Remote</string>
     <string name="login_subtitle">Sin acceso. Abre un enlace de invitación o de administrador (deep link) para vincular este dispositivo.</string>
     <string name="action_refresh">Actualizar</string>
     <string name="action_logout">Salir</string>

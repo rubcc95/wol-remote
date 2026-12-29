@@ -19,7 +19,7 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PC_ALIAS: &str = "pc-casa";
+const PC_ALIAS: &str = "wolr-pc";
 const SSH_KEY_NAME: &str = "id_ed25519_vegadeo";
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(3);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -27,12 +27,12 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Lightweight CLI client to wake, invite, and SSH into your home PC.
 ///
 /// Running with no arguments wakes the PC if offline, configures SSH if missing,
-/// and opens `ssh pc-casa` directly.
+/// and opens `ssh wolr-pc` directly.
 #[derive(Debug, Parser)]
 #[command(
     name = "wolr",
     version,
-    about = "Lightweight CLI client for wol-remote (Vegadeo Remote)",
+    about = "Lightweight CLI client for wol-remote (WOL Remote)",
     after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (add --admin for admin role)\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
 )]
 struct Cli {
@@ -60,7 +60,7 @@ struct Cli {
     #[arg(long)]
     shutdown: bool,
 
-    /// Configure WireGuard, SSH key, and `ssh pc-casa` alias
+    /// Configure WireGuard, SSH key, and `ssh wolr-pc` alias
     #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "CODE")]
     conf: Option<String>,
 
@@ -98,7 +98,7 @@ enum Commands {
     Wake,
     /// Power off the PC directly over SSH (`shutdown -t 0`)
     Shutdown,
-    /// Configure WireGuard, SSH key, and `ssh pc-casa` alias
+    /// Configure WireGuard, SSH key, and `ssh wolr-pc` alias
     Conf {
         /// Optional pairing code (required if not admin)
         pairing_code: Option<String>,

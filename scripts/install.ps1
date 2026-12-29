@@ -1,4 +1,4 @@
-﻿# Installs wolr (Vegadeo Remote CLI) on Windows from the latest GitHub release.
+﻿# Installs wolr (WOL Remote CLI) on Windows from the latest GitHub release.
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:WOLR_REPO) { $env:WOLR_REPO } else { "rubcc95/wol-remote" }

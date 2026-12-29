@@ -55,7 +55,7 @@ class WolVpnService : VpnService() {
         }
 
         tun = Builder()
-            .setSession("Vegadeo Remote")
+            .setSession("WOL Remote")
             .addAddress(clientIp, 32)
             .addRoute("10.10.0.0", 24)
             .setMtu(1420)

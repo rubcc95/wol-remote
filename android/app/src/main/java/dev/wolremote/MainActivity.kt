@@ -210,9 +210,9 @@ class MainActivity : Activity() {
             qrShowingWeb = false
             renderQr()
         }
-        btnShareDeep.setOnClickListener { shareText("Vegadeo Remote invite (Android)", inviteDeepLink) }
-        btnShareWeb.setOnClickListener { shareText("Vegadeo Remote invite (web)", inviteWebUrl) }
-        btnShareWolr.setOnClickListener { shareText("Vegadeo Remote CLI command", inviteWolrCmd) }
+        btnShareDeep.setOnClickListener { shareText("WOL Remote invite (Android)", inviteDeepLink) }
+        btnShareWeb.setOnClickListener { shareText("WOL Remote invite (web)", inviteWebUrl) }
+        btnShareWolr.setOnClickListener { shareText("WOL Remote CLI command", inviteWolrCmd) }
 
         btnQuickShutdown.setOnClickListener { confirmShutdown() }
         btnQuickUptime.setOnClickListener { runSshCommand("uptime") }
