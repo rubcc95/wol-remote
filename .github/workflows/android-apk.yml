@@ -62,6 +62,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -106,10 +108,50 @@ jobs:
             build --release -p wol-vpn-jni --lib
           ls -lh android/app/src/main/jniLibs/*/libwol_vpn.so
 
+      - name: Resolve Android version from Git tag
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+          else
+            RAW_TAG="$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)"
+          fi
+          VERSION_NAME="${RAW_TAG#v}"
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="0.1.0"
+          fi
+          CLEAN_SEMVER="${VERSION_NAME%%[-+]*}"
+          IFS='.' read -r MAJOR MINOR PATCH _ <<< "$CLEAN_SEMVER"
+          MAJOR="${MAJOR:-0}"
+          MINOR="${MINOR:-1}"
+          PATCH="${PATCH:-0}"
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "Resolved version: versionName=$VERSION_NAME versionCode=$VERSION_CODE (tag=${RAW_TAG:-none})"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
       - name: Build Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon
+          set -euo pipefail
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Falta el secreto $var en GitHub Actions."
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="${{ runner.temp }}/wol-remote-release.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH" \
+            gradle assembleRelease --no-daemon \
+            -PversionName="${{ steps.version.outputs.name }}" \
+            -PversionCode="${{ steps.version.outputs.code }}"
           cp app/build/outputs/apk/release/app-release.apk ../wol-remote.apk
           ls -lh ../wol-remote.apk
 

@@ -4,6 +4,11 @@ plugins {
 }
 
 val abiFilterProp = project.findProperty("abiFilter")?.toString()
+val appVersionName = project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() } ?: "0.1.0"
+val appVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+
+val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning = releaseKeystorePath != null && file(releaseKeystorePath).exists()
 
 android {
     namespace = "dev.wolremote"
@@ -13,8 +18,8 @@ android {
         applicationId = "dev.wolremote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         ndk {
             if (!abiFilterProp.isNullOrBlank()) {
@@ -25,10 +30,25 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Firma de depuración para APKs auto-firmados en CI si no se aporta keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // En CI usa el keystore fijo configurado por variables de entorno; en local cae a debug si no se aporta.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
