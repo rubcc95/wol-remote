@@ -126,10 +126,16 @@ jobs:
             done
             return 1
           }
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK with integrated boringtun VPN)." || true
-          upload_with_retry latest "wol-remote.apk"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "WOL Remote $TAG" --generate-notes || true
             upload_with_retry "$TAG" "wol-remote.apk"
+          else
+            LATEST_TAG="$(gh release list --limit 5 --exclude-drafts --exclude-pre-releases --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName' | head -n1)"
+            if [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "latest" ]; then
+              echo "Uploading wol-remote.apk to current latest release: $LATEST_TAG"
+              upload_with_retry "$LATEST_TAG" "wol-remote.apk"
+            fi
           fi
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK with integrated boringtun VPN)." || true
+          upload_with_retry latest "wol-remote.apk"

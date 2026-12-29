@@ -107,10 +107,16 @@ jobs:
             done
             return 1
           }
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK)." || true
-          upload_with_retry latest "${{ matrix.asset_name }}"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
             gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "WOL Remote $TAG" --generate-notes || true
             upload_with_retry "$TAG" "${{ matrix.asset_name }}"
+          else
+            LATEST_TAG="$(gh release list --limit 5 --exclude-drafts --exclude-pre-releases --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName' | head -n1)"
+            if [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "latest" ]; then
+              echo "Uploading ${{ matrix.asset_name }} to current latest release: $LATEST_TAG"
+              upload_with_retry "$LATEST_TAG" "${{ matrix.asset_name }}"
+            fi
           fi
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "WOL Remote (latest)" --notes "Automated builds (wolr CLI for Linux/Windows and Android APK)." || true
+          upload_with_retry latest "${{ matrix.asset_name }}"

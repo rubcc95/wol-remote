@@ -91,6 +91,7 @@ class MainActivity : Activity() {
     // UI state
     private var wakeSentAtMs: Long? = null
     private var lastPcOnline: Boolean = false
+    private var sshConnected: Boolean = false
     private var vpnStarted: Boolean = false
     private var pendingSshCommand: String? = null
     private var inviteWebUrl: String = ""
@@ -403,14 +404,14 @@ class MainActivity : Activity() {
                 val status = WorkerApi.getStatus(workerUrl, token)
                 runOnUi {
                     prefs.admin = status.admin
-                    lastPcOnline = status.pcOnline
+                    lastPcOnline = status.pcOnline || sshConnected
                     cardAdmin.visibility = if (status.admin) View.VISIBLE else View.GONE
                     renderPiStatus(status.seen)
                     renderPcStatus(status.pcOnline, status.pcSeen)
-                    btnShutdown.visibility = if (status.pcOnline) View.VISIBLE else View.GONE
+                    btnShutdown.visibility = if (status.pcOnline || sshConnected) View.VISIBLE else View.GONE
                     updatePrimaryButtonLabel()
 
-                    if (status.admin && (!prefs.sshBound || !prefs.hasTunnelConfig())) {
+                    if (status.admin && !prefs.sshBound) {
                         ensureSshConfiguredAuto(onReady = null)
                     } else {
                         updateSshBindStatusLabel()
@@ -464,8 +465,11 @@ class MainActivity : Activity() {
     }
 
     private fun renderPcStatus(pcOnline: Boolean, pcSeen: Long?) {
-        dotPc.setBackgroundResource(if (pcOnline) R.drawable.dot_online else R.drawable.dot_offline)
+        val online = sshConnected || pcOnline
+        dotPc.setBackgroundResource(if (online) R.drawable.dot_online else R.drawable.dot_offline)
         tvPcStatus.text = when {
+            sshConnected && pcOnline && pcSeen != null -> "PC: online (${formatAgo(pcSeen)} ago · SSH)"
+            sshConnected -> "PC: online (SSH)"
             pcSeen == null -> "PC: no heartbeat yet"
             pcOnline -> "PC: online (${formatAgo(pcSeen)} ago)"
             else -> "PC: offline (${formatAgo(pcSeen)} ago)"
@@ -496,7 +500,12 @@ class MainActivity : Activity() {
             }
             showStatusMessage("Configuring WireGuard + SSH…")
             ensureSshConfiguredAuto {
-                connectFlow(commandAfterConnect)
+                if (prefs.hasTunnelConfig()) {
+                    connectFlow(commandAfterConnect)
+                } else {
+                    showStatusMessage("Server WireGuard config missing (pc-sync.sh hasn't sent a heartbeat yet).")
+                    appendTerminal("[auto] Missing server_wg_pub/endpoint_ip from Worker. Run pc-sync.sh on the PC once.\n")
+                }
             }
             return
         }
@@ -548,11 +557,13 @@ class MainActivity : Activity() {
                 if (firstAttempt != null) {
                     WorkerApi.logSsh(workerUrl, token, "android ssh: $commandAfterConnect")
                     runOnUi {
+                        sshConnected = true
                         lastPcOnline = true
                         wakeSentAtMs = null
                         connectFlowInProgress = false
                         btnWake.isEnabled = true
                         btnShutdown.visibility = View.VISIBLE
+                        renderPcStatus(lastPcOnline, null)
                         updatePrimaryButtonLabel()
                         showStatusMessage("PC online — connected via SSH.")
                         if (firstAttempt.stdout.isNotBlank()) appendTerminal(firstAttempt.stdout.trimEnd() + "\n")
@@ -600,11 +611,13 @@ class MainActivity : Activity() {
                 WorkerApi.logSsh(workerUrl, token, "android ssh: $commandAfterConnect")
                 val res = connectedResult
                 runOnUi {
+                    sshConnected = true
                     lastPcOnline = true
                     wakeSentAtMs = null
                     connectFlowInProgress = false
                     btnWake.isEnabled = true
                     btnShutdown.visibility = View.VISIBLE
+                    renderPcStatus(lastPcOnline, null)
                     updatePrimaryButtonLabel()
                     showStatusMessage("PC online — connected via SSH.")
                     if (res.stdout.isNotBlank()) appendTerminal(res.stdout.trimEnd() + "\n")
@@ -621,6 +634,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUi {
+                    sshConnected = false
                     connectFlowInProgress = false
                     btnWake.isEnabled = true
                     updatePrimaryButtonLabel()
@@ -861,7 +875,11 @@ class MainActivity : Activity() {
                     command = command,
                 )
                 runOnUi {
+                    sshConnected = true
+                    lastPcOnline = true
                     btnRunCmd.isEnabled = true
+                    btnShutdown.visibility = View.VISIBLE
+                    renderPcStatus(lastPcOnline, null)
                     val sb = StringBuilder()
                     if (res.stdout.isNotEmpty()) {
                         sb.append(res.stdout)
@@ -881,6 +899,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUi {
+                    sshConnected = false
                     btnRunCmd.isEnabled = true
                     appendTerminal("[ssh error] ${e.message ?: e.javaClass.simpleName}\n")
                 }
