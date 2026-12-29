@@ -33,7 +33,7 @@ import java.util.concurrent.Executors
  * [WolVpnService] so the app works just like bare `wolr`:
  * - Tap Connect: wakes PC if offline -> auto-pairs WG+SSH keys -> starts WireGuard VPN -> opens SSH.
  * - Invite / Admin access (admin only): QR code + Web & Android links.
- * - Shutdown (PC online): runs `shutdown -t 0` directly over SSH.
+ * - Shutdown (PC online): runs `systemctl poweroff` directly over SSH.
  * - Built-in SSH terminal powered by JSch over the integrated WireGuard tunnel.
  */
 class MainActivity : Activity() {
@@ -767,8 +767,8 @@ class MainActivity : Activity() {
     private fun confirmShutdown() {
         AlertDialog.Builder(this)
             .setTitle("Shutdown PC")
-            .setMessage("Runs 'shutdown -t 0' directly over SSH on ${prefs.sshUser}@${prefs.sshHost}:${prefs.sshPort}.")
-            .setPositiveButton("Shutdown") { _, _ -> runSshCommand("shutdown -t 0") }
+            .setMessage("Runs 'systemctl poweroff' directly over SSH on ${prefs.sshUser}@${prefs.sshHost}:${prefs.sshPort}.")
+            .setPositiveButton("Shutdown") { _, _ -> runSshCommand("systemctl poweroff") }
             .setNegativeButton("Cancel", null)
             .show()
     }

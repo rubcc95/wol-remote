@@ -33,7 +33,7 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
     name = "wolr",
     version,
     about = "Lightweight CLI client for wol-remote (WOL Remote)",
-    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (add --admin for admin role)\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
+    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (add --admin for admin role)\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (systemctl poweroff)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
 )]
 struct Cli {
     /// Pair/log in with admin key, invite code, or link
@@ -56,7 +56,7 @@ struct Cli {
     #[arg(long)]
     wake: bool,
 
-    /// Power off the PC directly over SSH (`shutdown -t 0`)
+    /// Power off the PC directly over SSH (`systemctl poweroff`)
     #[arg(long)]
     shutdown: bool,
 
@@ -96,7 +96,7 @@ enum Commands {
     },
     /// Send Wake-on-LAN request to the PC
     Wake,
-    /// Power off the PC directly over SSH (`shutdown -t 0`)
+    /// Power off the PC directly over SSH (`systemctl poweroff`)
     Shutdown,
     /// Configure WireGuard, SSH key, and `ssh wolr-pc` alias
     Conf {
@@ -309,9 +309,9 @@ fn cmd_shutdown(cfg: &mut AppConfig, cfg_path: &Path) -> Result<()> {
         println!("{} Configuring local SSH environment...", style("➜").cyan());
         cmd_conf(cfg, cfg_path, None)?;
     }
-    let sp = make_spinner(&format!("Sending `shutdown -t 0` to {PC_ALIAS} over SSH..."));
+    let sp = make_spinner(&format!("Sending `systemctl poweroff` to {PC_ALIAS} over SSH..."));
     let output = Command::new("ssh")
-        .args([PC_ALIAS, "shutdown -t 0"])
+        .args([PC_ALIAS, "systemctl poweroff"])
         .output()
         .context("failed to run 'ssh' command")?;
     sp.finish_and_clear();

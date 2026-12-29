@@ -315,19 +315,33 @@ EOF
 sshd -t
 systemctl enable --now sshd
 
-echo "==> 9. Enabling linger for ${USER_NAME} (opencode-server in server mode only)..."
+echo "==> 9. Allowing remote shutdown via polkit for ${USER_NAME}..."
+[[ -d /etc/polkit-1/rules.d ]] || install -d -m 750 /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-wol-remote-shutdown.rules <<EOF
+polkit.addRule(function(action, subject) {
+  if ((action.id == "org.freedesktop.login1.power-off" ||
+       action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+       action.id == "org.freedesktop.login1.power-off-ignore-inhibit") &&
+      subject.user == "${USER_NAME}") {
+    return polkit.Result.YES;
+  }
+});
+EOF
+chmod 644 /etc/polkit-1/rules.d/50-wol-remote-shutdown.rules
+
+echo "==> 10. Enabling linger for ${USER_NAME} (opencode-server in server mode only)..."
 loginctl enable-linger "$USER_NAME"
 
-echo "==> 10. Installing wol-pc-sync.service and wol-pc-sync.timer..."
+echo "==> 11. Installing wol-pc-sync.service and wol-pc-sync.timer..."
 install -m 644 "$PROJECT_DIR/tools/wol-pc-sync.service" /etc/systemd/system/wol-pc-sync.service
 install -m 644 "$PROJECT_DIR/tools/wol-pc-sync.timer" /etc/systemd/system/wol-pc-sync.timer
 systemctl daemon-reload
 systemctl enable wol-pc-sync.timer
 
-echo "==> 11. Configuring Limine (Server default + /Desktop)..."
+echo "==> 12. Configuring Limine (Server default + /Desktop)..."
 configure_limine
 
-echo "==> 12. Sending initial heartbeat and sync..."
+echo "==> 13. Sending initial heartbeat and sync..."
 WOL_USER="$USER_NAME" bash "$PROJECT_DIR/tools/pc-sync.sh" || echo "(Warning: could not send heartbeat right now)"
 
 echo ""

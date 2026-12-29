@@ -10,7 +10,7 @@ Client (Web / Android / wolr CLI)
    │                                                  │
    │                                          Raspberry Pi ──Wake on LAN──> PC
    │
-   └── Direct SSH (`shutdown -t 0` / terminal) ───────────────────────────> PC (WireGuard 10.10.0.1)
+   └── Direct SSH (`systemctl poweroff` / terminal) ───────────────────────────> PC (WireGuard 10.10.0.1)
 ```
 
 ## Components
@@ -18,7 +18,7 @@ Client (Web / Android / wolr CLI)
 | Client | Location | Capabilities |
 | :--- | :--- | :--- |
 | **Web App (HTML/CSS/JS)** | [rubcc95.github.io/wol-remote](https://rubcc95.github.io/wol-remote/) | Everyone (including iOS): **Wake**, plus **Invite** / **Admin access** (with SVG QR toggle) for admins. No SSH or shutdown. |
-| **Android App (minimal Kotlin)** | Release `latest` (`wol-remote.apk`) | **Wake**, **Invite** / **Admin access** with QR (admins), **Shutdown** over SSH (`shutdown -t 0`), and **built-in SSH terminal**. |
+| **Android App (minimal Kotlin)** | Release `latest` (`wol-remote.apk`) | **Wake**, **Invite** / **Admin access** with QR (admins), **Shutdown** over SSH (`systemctl poweroff`), and **built-in SSH terminal**. |
 | **`wolr` CLI (Rust)** | Release `latest` (Linux / Windows) | **Wake**, **Shutdown**, **Invite** / **Admin** QR in terminal, **Login**, **SSH setup**, and automatic wake + SSH on bare `wolr`. |
 | **Worker API** | Cloudflare Workers + D1 (`worker/`) | CORS-enabled REST endpoints (`/wake`, `/status`, `/seq`, `/invite`, `/redeem`, `/pair/*`, `/logs`). No static UI. |
 
@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 | `wolr --invite` | *(Admin)* Creates a one-time invite, renders the **QR code in terminal**, and prints both the **web URL** (iOS/browser) and **deep link** (Android). |
 | `wolr --admin` | *(Admin)* Prints the **QR code**, **web URL**, and **deep link** with admin access to pair another device. |
 | `wolr --wake` | Sends a Wake-on-LAN request (`POST /wake`). |
-| `wolr --shutdown` | Powers off the PC directly over SSH (`shutdown -t 0`). |
+| `wolr --shutdown` | Powers off the PC directly over SSH (`systemctl poweroff`). |
 | `wolr --conf [pairing_code]` | Generates WireGuard/SSH keys, writes `wg0.conf`, `~/.ssh/id_ed25519_wolr`, and `Host wolr-pc` in `~/.ssh/config`. |
 | `wolr --status` | Shows Raspberry Pi, PC, and pairing status. |
 | `wolr --help` | Shows help and available aliases. |

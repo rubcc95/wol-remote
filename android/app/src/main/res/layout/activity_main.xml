@@ -452,7 +452,7 @@
                             android:background="@drawable/bg_btn_danger"
                             android:minWidth="0dp"
                             android:paddingHorizontal="10dp"
-                            android:text="shutdown -t 0"
+                            android:text="systemctl poweroff"
                             android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="11sp" />
