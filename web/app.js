@@ -187,27 +187,22 @@ function showLinks(deepLink, webUrl, wolrCmd, showWeb = true) {
 }
 
 async function createInvite(isAdmin = false) {
-  const label = isAdmin ? "Name for the new admin device:" : "Name for the new device:";
-  const raw = prompt(label, "");
-  if (raw === null) return;
-  const name = raw.trim();
-  if (!name) {
-    $("message").textContent = "A device name is required.";
-    return;
-  }
+  const name = $("invite-name").value.trim();
   $("btn-invite").disabled = true;
   $("btn-admin-access").disabled = true;
   try {
-    const { code } = await apiFetch("/invite", "POST", { name, admin: isAdmin });
+    const payload = name ? { name, admin: isAdmin } : { admin: isAdmin };
+    const { code } = await apiFetch("/invite", "POST", payload);
     const encUrl = encodeURIComponent(WORKER_URL);
     const encCode = encodeURIComponent(code);
     const deepLink = `wolremote://pair?url=${encUrl}&code=${encCode}`;
     const webUrl = `${DEFAULT_WEB_URL}/#worker=${encUrl}&invite=${encCode}`;
     const wolrCmd = `wolr login ${WORKER_URL} ${code}`;
     showLinks(deepLink, webUrl, wolrCmd, true);
+    const label = name ? ` for "${name}"` : "";
     $("message").textContent = isAdmin
-      ? `One-time admin invite created for "${name}".`
-      : `One-time invite created for "${name}".`;
+      ? `One-time admin invite created${label}.`
+      : `One-time invite created${label}.`;
   } catch (e) {
     if (e.message !== "unauthorized") $("message").textContent = "Failed to create invite.";
   } finally {

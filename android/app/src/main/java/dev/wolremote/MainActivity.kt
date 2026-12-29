@@ -59,6 +59,7 @@ class MainActivity : Activity() {
 
     // Views — admin invite
     private lateinit var cardAdmin: LinearLayout
+    private lateinit var etInviteName: EditText
     private lateinit var btnCreateInvite: Button
     private lateinit var btnAdminAccess: Button
     private lateinit var layoutInviteResult: LinearLayout
@@ -170,6 +171,7 @@ class MainActivity : Activity() {
         btnShutdown = findViewById(R.id.btnShutdown)
 
         cardAdmin = findViewById(R.id.cardAdmin)
+        etInviteName = findViewById(R.id.etInviteName)
         btnCreateInvite = findViewById(R.id.btnCreateInvite)
         btnAdminAccess = findViewById(R.id.btnAdminAccess)
         layoutInviteResult = findViewById(R.id.layoutInviteResult)
@@ -198,8 +200,8 @@ class MainActivity : Activity() {
         btnWake.setOnClickListener { connectFlow("uptime") }
         btnShutdown.setOnClickListener { confirmShutdown() }
 
-        btnCreateInvite.setOnClickListener { promptAndCreateInvite(isAdmin = false) }
-        btnAdminAccess.setOnClickListener { promptAndCreateInvite(isAdmin = true) }
+        btnCreateInvite.setOnClickListener { createInvite(etInviteName.text.toString().trim(), isAdmin = false) }
+        btnAdminAccess.setOnClickListener { createInvite(etInviteName.text.toString().trim(), isAdmin = true) }
         btnQrWeb.setOnClickListener {
             qrShowingWeb = true
             renderQr()
@@ -564,27 +566,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun promptAndCreateInvite(isAdmin: Boolean) {
-        val input = EditText(this).apply {
-            hint = if (isAdmin) "Admin device name" else "Device name"
-            setSingleLine(true)
-        }
-        AlertDialog.Builder(this)
-            .setTitle(if (isAdmin) "New admin invite" else "New invite")
-            .setMessage("Enter a name for the device:")
-            .setView(input)
-            .setPositiveButton("Create") { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isEmpty()) {
-                    toast("Device name is required")
-                } else {
-                    createInvite(name, isAdmin)
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun createInvite(name: String, isAdmin: Boolean) {
         val token = prefs.token ?: return
         val workerUrl = prefs.workerUrl
@@ -604,7 +585,8 @@ class MainActivity : Activity() {
                     layoutInviteResult.visibility = View.VISIBLE
                     qrShowingWeb = true
                     renderQr()
-                    toast(if (isAdmin) "Admin invite created for $name" else "Invite created for $name")
+                    val suffix = if (name.isNotEmpty()) " for $name" else ""
+                    toast(if (isAdmin) "Admin invite created$suffix" else "Invite created$suffix")
                 }
             } catch (_: WorkerApi.UnauthorizedException) {
                 runOnUi {

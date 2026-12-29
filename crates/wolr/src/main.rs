@@ -8,7 +8,7 @@ mod qr;
 use anyhow::{bail, Context, Result};
 use api::WorkerClient;
 use clap::{Parser, Subcommand};
-use config::{build_admin_links, build_invite_links, parse_pairing_input, AppConfig};
+use config::{build_invite_links, parse_pairing_input, AppConfig};
 use console::style;
 use indicatif::{ProgressBar, ProgressStyle};
 use keys::{SshKeypair, WgKeypair};
@@ -33,7 +33,7 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
     name = "wolr",
     version,
     about = "Lightweight CLI client for wol-remote (Vegadeo Remote)",
-    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (admin only)\n  wolr --admin                 Show admin access QR and links\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
+    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (add --admin for admin role)\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
 )]
 struct Cli {
     /// Pair/log in with admin key, invite code, or link
@@ -48,7 +48,7 @@ struct Cli {
     #[arg(long, num_args = 0..=1, default_missing_value = "device", value_name = "NAME")]
     invite: Option<String>,
 
-    /// Show QR and links (web and deep link) with admin access
+    /// Grant admin role when used with --invite
     #[arg(long)]
     admin: bool,
 
@@ -94,8 +94,6 @@ enum Commands {
         #[arg(long)]
         admin: bool,
     },
-    /// Show QR and links (web and deep link) with admin access
-    Admin,
     /// Send Wake-on-LAN request to the PC
     Wake,
     /// Power off the PC directly over SSH (`shutdown -t 0`)
@@ -133,9 +131,6 @@ fn run() -> Result<()> {
     if let Some(ref name) = cli.invite {
         return cmd_invite(&cfg, name, cli.admin);
     }
-    if cli.admin {
-        return cmd_admin_access(&cfg);
-    }
     if cli.wake {
         return cmd_wake(&cfg);
     }
@@ -158,7 +153,6 @@ fn run() -> Result<()> {
             cmd_login(&mut cfg, &cfg_path, &code, Some(worker_url.as_str()))
         }
         Some(Commands::Invite { name, admin }) => cmd_invite(&cfg, &name, admin),
-        Some(Commands::Admin) => cmd_admin_access(&cfg),
         Some(Commands::Wake) => cmd_wake(&cfg),
         Some(Commands::Shutdown) => cmd_shutdown(&mut cfg, &cfg_path),
         Some(Commands::Conf { pairing_code }) => {
@@ -356,38 +350,6 @@ fn cmd_invite(cfg: &AppConfig, name: &str, is_admin: bool) -> Result<()> {
     info_kv(
         "CLI",
         &style(format!("wolr login {} {code}", cfg.worker_url))
-            .magenta()
-            .to_string(),
-    );
-    Ok(())
-}
-
-fn cmd_admin_access(cfg: &AppConfig) -> Result<()> {
-    let token = require_token(cfg)?;
-    let sp = make_spinner("Verifying admin access...");
-    let client = WorkerClient::new(&cfg.worker_url)?;
-    let status = client.status(&token)?;
-    sp.finish_and_clear();
-    if !status.admin {
-        bail!("this session does not have admin permissions");
-    }
-
-    let (deep_link, web_url) = build_admin_links(&cfg.worker_url, &token);
-
-    print_header("Admin access");
-    println!(
-        "  {}",
-        style("⚠ Contains your master key: do not share it with third parties.").yellow()
-    );
-    println!();
-    let qr_text = qr::render_terminal_qr(&deep_link)?;
-    print!("{qr_text}");
-    println!();
-    info_kv("Android", &style(&deep_link).green().to_string());
-    info_kv("Web", &style(&web_url).cyan().to_string());
-    info_kv(
-        "CLI",
-        &style(format!("wolr login {} {token}", cfg.worker_url))
             .magenta()
             .to_string(),
     );

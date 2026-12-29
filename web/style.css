@@ -64,10 +64,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 #pi-dot.ok, #pc-dot.ok { background: var(--accent); }
 #pi-dot.bad, #pc-dot.bad { background: var(--warn); }
 #admin-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 24px;
+}
+#admin-actions .admin-buttons {
   display: flex;
   justify-content: center;
   gap: 10px;
-  margin-top: 24px;
+}
+#admin-actions .admin-buttons button {
+  flex: 1;
 }
 .secondary {
   padding: 10px 14px;

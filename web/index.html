@@ -25,8 +25,11 @@
         <p id="pc-status" hidden><span id="pc-dot"></span><span id="pc-text"></span></p>
 
         <div id="admin-actions" hidden>
-          <button id="btn-invite" class="secondary" type="button">Create invite</button>
-          <button id="btn-admin-access" class="secondary" type="button">Admin access</button>
+          <input id="invite-name" type="text" placeholder="Device name (optional)" autocomplete="off" />
+          <div class="admin-buttons">
+            <button id="btn-invite" class="secondary" type="button">Create invite</button>
+            <button id="btn-admin-access" class="secondary" type="button">Admin access</button>
+          </div>
         </div>
 
         <section id="result" hidden>
