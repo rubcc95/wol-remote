@@ -28,19 +28,6 @@
                 android:textColor="@color/text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnLogout"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_btn_secondary"
-                android:minWidth="0dp"
-                android:paddingHorizontal="12dp"
-                android:text="@string/action_logout"
-                android:textAllCaps="false"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                android:visibility="gone" />
         </LinearLayout>
 
         <!-- NO ACCESS SECTION (paired only via deep link) -->

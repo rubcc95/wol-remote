@@ -388,17 +388,29 @@ async function handleRedeemPairing(request: Request, env: Env): Promise<Response
     .first();
   if (!consumed) return jsonResponse({ error: "invalid or already used code" }, 401);
 
-  const wgIp = await nextWireGuardIp(env);
-  if (!wgIp) return jsonResponse({ error: "no free IP addresses in 10.10.0.0/24" }, 503);
+  const existing = await env.DB.prepare(
+    "SELECT id, wg_ip FROM peers WHERE wg_pub = ?",
+  )
+    .bind(wgPub)
+    .first<{ id: number; wg_ip: string }>();
 
-  try {
+  let wgIp: string;
+  if (existing) {
+    wgIp = existing.wg_ip;
+    await env.DB.prepare(
+      "UPDATE peers SET name = ?, ssh_pub = ?, synced = 0 WHERE id = ?",
+    )
+      .bind(name, sshPub, existing.id)
+      .run();
+  } else {
+    const nextIp = await nextWireGuardIp(env);
+    if (!nextIp) return jsonResponse({ error: "no free IP addresses in 10.10.0.0/24" }, 503);
+    wgIp = nextIp;
     await env.DB.prepare(
       "INSERT INTO peers (name, wg_pub, ssh_pub, wg_ip, created_at, synced) VALUES (?, ?, ?, ?, ?, 0)",
     )
       .bind(name, wgPub, sshPub, wgIp, Date.now())
       .run();
-  } catch {
-    return jsonResponse({ error: "this WireGuard key is already registered" }, 409);
   }
 
   await recordLog(env, "ssh_connect", null, `pair wg+ssh name=${name} wg_ip=${wgIp}`);

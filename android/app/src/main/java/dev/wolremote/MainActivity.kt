@@ -43,7 +43,6 @@ class MainActivity : Activity() {
     private val executor: ExecutorService = Executors.newCachedThreadPool()
 
     // Views — header and sections
-    private lateinit var btnLogout: Button
     private lateinit var sectionLogin: LinearLayout
     private lateinit var sectionPanel: LinearLayout
 
@@ -162,7 +161,6 @@ class MainActivity : Activity() {
     }
 
     private fun bindViews() {
-        btnLogout = findViewById(R.id.btnLogout)
         sectionLogin = findViewById(R.id.sectionLogin)
         sectionPanel = findViewById(R.id.sectionPanel)
 
@@ -206,7 +204,6 @@ class MainActivity : Activity() {
     }
 
     private fun setupListeners() {
-        btnLogout.setOnClickListener { confirmLogout() }
         btnRefresh.setOnClickListener { refreshStatus() }
         btnWake.setOnClickListener { connectFlow("uptime") }
         btnShutdown.setOnClickListener { confirmShutdown() }
@@ -285,7 +282,6 @@ class MainActivity : Activity() {
         val loggedIn = prefs.isLoggedIn()
         sectionLogin.visibility = if (loggedIn) View.GONE else View.VISIBLE
         sectionPanel.visibility = if (loggedIn) View.VISIBLE else View.GONE
-        btnLogout.visibility = if (loggedIn) View.VISIBLE else View.GONE
         cardAdmin.visibility = if (loggedIn && prefs.admin) View.VISIBLE else View.GONE
         if (!loggedIn || !prefs.admin) {
             layoutLogs.visibility = View.GONE
@@ -397,25 +393,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun confirmLogout() {
-        AlertDialog.Builder(this)
-            .setTitle("Log out")
-            .setMessage("Remove the saved key from this phone?")
-            .setPositiveButton("Log out") { _, _ ->
-                mainHandler.removeCallbacks(pollRunnable)
-                stopVpnService()
-                prefs.clearAuth()
-                wakeSentAtMs = null
-                inviteWebUrl = ""
-                inviteDeepLink = ""
-                layoutInviteResult.visibility = View.GONE
-                tvLoginMessage.text = getString(R.string.login_subtitle)
-                renderScreen()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun refreshStatus() {
         mainHandler.removeCallbacks(pollRunnable)
         val token = prefs.token ?: return
@@ -502,62 +479,137 @@ class MainActivity : Activity() {
 
     /**
      * Same one-click flow as bare `wolr`:
-     * 1. Check /status; if PC is offline, call /wake and wait until pc_online.
-     * 2. Auto-generate & register WireGuard + SSH keys if missing (/pair/create -> /pair/redeem).
-     * 3. Start the integrated boringtun VPN service (WolVpnService).
-     * 4. Run the target SSH command (default `uptime` to verify tunnel).
+     * 1. Auto-generate & register WireGuard + SSH keys if missing (/pair/create -> /pair/redeem).
+     * 2. Start the integrated boringtun VPN service (WolVpnService).
+     * 3. Try SSH directly FIRST (does not depend on pc-sync.sh heartbeat!).
+     * 4. Only if SSH is unreachable, call /wake and retry SSH until the PC responds.
      */
     private fun connectFlow(commandAfterConnect: String) {
         if (connectFlowInProgress) return
         val token = prefs.token ?: return
         val workerUrl = prefs.workerUrl
+
+        if (prefs.sshPrivateKey.isNullOrBlank() || !prefs.sshBound || !prefs.hasTunnelConfig()) {
+            if (!prefs.admin) {
+                showStatusMessage("SSH is admin-only.")
+                return
+            }
+            showStatusMessage("Configuring WireGuard + SSH…")
+            ensureSshConfiguredAuto {
+                connectFlow(commandAfterConnect)
+            }
+            return
+        }
+
+        if (prefs.hasTunnelConfig() && !vpnStarted) {
+            val prepIntent = VpnService.prepare(this)
+            if (prepIntent != null) {
+                pendingSshCommand = commandAfterConnect
+                startActivityForResult(prepIntent, REQ_VPN_PERMISSION)
+                return
+            }
+            startVpnServiceNow()
+        }
+
+        val privKey = prefs.sshPrivateKey ?: run {
+            showStatusMessage("Missing SSH private key.")
+            return
+        }
+        val host = prefs.sshHost
+        val port = prefs.sshPort
+        val user = prefs.sshUser
+        val pubKey = prefs.sshPublicKey
+
         connectFlowInProgress = true
         btnWake.isEnabled = false
         updatePrimaryButtonLabel()
-        showStatusMessage("Checking PC status…")
+        showStatusMessage("Connecting directly via SSH…")
+        appendTerminal("\n$ $commandAfterConnect\n")
 
         executor.execute {
             try {
-                var status = WorkerApi.getStatus(workerUrl, token)
-                runOnUi {
-                    lastPcOnline = status.pcOnline
-                    renderPiStatus(status.seen)
-                    renderPcStatus(status.pcOnline, status.pcSeen)
+                // Brief wait if VPN just started
+                Thread.sleep(800)
+
+                val firstAttempt = try {
+                    SshClient.execCommand(
+                        host = host,
+                        port = port,
+                        user = user,
+                        privateKeyOpenSsh = privKey,
+                        publicKeyOpenSsh = pubKey,
+                        command = commandAfterConnect,
+                        timeoutMs = 4_000,
+                    )
+                } catch (_: Exception) {
+                    null
                 }
 
-                if (!status.pcOnline) {
-                    runOnUi {
-                        wakeSentAtMs = System.currentTimeMillis()
-                        showStatusMessage("PC offline — sending Wake-on-LAN…")
-                    }
-                    WorkerApi.wake(workerUrl, token)
-
-                    val deadline = System.currentTimeMillis() + CONNECT_WAIT_MS
-                    while (!status.pcOnline && System.currentTimeMillis() < deadline) {
-                        val elapsed = (CONNECT_WAIT_MS - (deadline - System.currentTimeMillis())) / 1000
-                        runOnUi {
-                            showStatusMessage("Waiting for PC to boot… (${elapsed}s)")
-                        }
-                        Thread.sleep(POLL_FAST_MS)
-                        status = WorkerApi.getStatus(workerUrl, token)
-                    }
-                    if (!status.pcOnline) {
-                        throw IllegalStateException("PC did not come online within ${CONNECT_WAIT_MS / 1000}s")
-                    }
+                if (firstAttempt != null) {
+                    WorkerApi.logSsh(workerUrl, token, "android ssh: $commandAfterConnect")
                     runOnUi {
                         lastPcOnline = true
                         wakeSentAtMs = null
-                        renderPcStatus(true, status.pcSeen)
+                        connectFlowInProgress = false
+                        btnWake.isEnabled = true
                         btnShutdown.visibility = View.VISIBLE
-                        showStatusMessage("PC online — opening WireGuard tunnel…")
+                        updatePrimaryButtonLabel()
+                        showStatusMessage("PC online — connected via SSH.")
+                        if (firstAttempt.stdout.isNotBlank()) appendTerminal(firstAttempt.stdout.trimEnd() + "\n")
+                        if (firstAttempt.stderr.isNotBlank()) appendTerminal("[stderr] " + firstAttempt.stderr.trimEnd() + "\n")
+                        if (firstAttempt.exitCode != 0) appendTerminal("[exit ${firstAttempt.exitCode}]\n")
+                    }
+                    return@execute
+                }
+
+                // Direct SSH failed -> send Wake-on-LAN and retry SSH directly (no heartbeat dependency)
+                runOnUi {
+                    wakeSentAtMs = System.currentTimeMillis()
+                    showStatusMessage("PC unreachable — sending Wake-on-LAN…")
+                }
+                WorkerApi.wake(workerUrl, token)
+
+                val startMs = System.currentTimeMillis()
+                val deadline = startMs + CONNECT_WAIT_MS
+                var connectedResult: SshClient.CommandResult? = null
+                while (connectedResult == null && System.currentTimeMillis() < deadline) {
+                    val elapsed = (System.currentTimeMillis() - startMs) / 1000
+                    runOnUi {
+                        showStatusMessage("Waiting for SSH… (${elapsed}s)")
+                    }
+                    Thread.sleep(POLL_FAST_MS)
+                    connectedResult = try {
+                        SshClient.execCommand(
+                            host = host,
+                            port = port,
+                            user = user,
+                            privateKeyOpenSsh = privKey,
+                            publicKeyOpenSsh = pubKey,
+                            command = commandAfterConnect,
+                            timeoutMs = 4_000,
+                        )
+                    } catch (_: Exception) {
+                        null
                     }
                 }
 
+                if (connectedResult == null) {
+                    throw IllegalStateException("PC did not respond over SSH within ${CONNECT_WAIT_MS / 1000}s")
+                }
+
+                WorkerApi.logSsh(workerUrl, token, "android ssh: $commandAfterConnect")
+                val res = connectedResult
                 runOnUi {
+                    lastPcOnline = true
+                    wakeSentAtMs = null
                     connectFlowInProgress = false
                     btnWake.isEnabled = true
+                    btnShutdown.visibility = View.VISIBLE
                     updatePrimaryButtonLabel()
-                    runSshCommand(commandAfterConnect)
+                    showStatusMessage("PC online — connected via SSH.")
+                    if (res.stdout.isNotBlank()) appendTerminal(res.stdout.trimEnd() + "\n")
+                    if (res.stderr.isNotBlank()) appendTerminal("[stderr] " + res.stderr.trimEnd() + "\n")
+                    if (res.exitCode != 0) appendTerminal("[exit ${res.exitCode}]\n")
                 }
             } catch (_: WorkerApi.UnauthorizedException) {
                 runOnUi {
