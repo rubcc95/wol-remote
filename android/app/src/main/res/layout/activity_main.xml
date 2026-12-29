@@ -177,16 +177,15 @@
                         android:textStyle="bold" />
 
                     <Button
-                        android:id="@+id/btnShutdown"
+                        android:id="@+id/btnDisconnect"
                         android:layout_width="0dp"
                         android:layout_height="46dp"
-                        android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_btn_danger"
-                        android:text="@string/action_shutdown"
+                        android:background="@drawable/bg_btn_secondary"
+                        android:text="Disconnect SSH"
                         android:textAllCaps="false"
-                        android:textColor="#FFFFFF"
-                        android:textSize="14sp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
                         android:textStyle="bold"
                         android:visibility="gone" />
                 </LinearLayout>

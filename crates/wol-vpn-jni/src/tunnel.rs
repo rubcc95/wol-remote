@@ -59,6 +59,14 @@ impl TunnelSession {
             _ => DecapAction::Nothing,
         }
     }
+
+    pub fn update_timers(&mut self) -> Option<Vec<u8>> {
+        let mut dst = vec![0u8; MAX_PACKET_SIZE];
+        match self.tunn.update_timers(&mut dst) {
+            TunnResult::WriteToNetwork(data) => Some(data.to_vec()),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -79,6 +79,23 @@ class WolVpnService : VpnService() {
             val tunOut = FileOutputStream(pfd.fileDescriptor)
             val buf = ByteArray(2048)
 
+            val timerThread = Thread({
+                while (running.get()) {
+                    try {
+                        Thread.sleep(500)
+                        if (!running.get() || nativeHandle == 0L) break
+                        nativeUpdateTimers(nativeHandle)?.let { pkt ->
+                            socket.send(DatagramPacket(pkt, pkt.size, remote))
+                        }
+                    } catch (_: InterruptedException) {
+                        break
+                    } catch (_: Exception) {
+                        if (!running.get()) break
+                    }
+                }
+            }, "wol-wg-timers")
+            timerThread.start()
+
             val rxThread = Thread({
                 val rxBuf = ByteArray(2048)
                 while (running.get()) {
@@ -118,6 +135,7 @@ class WolVpnService : VpnService() {
 
             socket.close()
             rxThread.interrupt()
+            timerThread.interrupt()
         }, "wol-wg-tx")
         workerThread?.start()
     }
@@ -160,6 +178,7 @@ class WolVpnService : VpnService() {
         @JvmStatic external fun nativeInitiateHandshake(handle: Long): ByteArray?
         @JvmStatic external fun nativeEncapsulate(handle: Long, ipPacket: ByteArray): ByteArray?
         @JvmStatic external fun nativeDecapsulate(handle: Long, udpPacket: ByteArray): ByteArray?
+        @JvmStatic external fun nativeUpdateTimers(handle: Long): ByteArray?
         @JvmStatic external fun nativeDestroy(handle: Long)
     }
 }

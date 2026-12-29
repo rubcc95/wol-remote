@@ -57,7 +57,7 @@ class MainActivity : Activity() {
     private lateinit var tvPcStatus: TextView
     private lateinit var tvStatusMessage: TextView
     private lateinit var btnWake: Button
-    private lateinit var btnShutdown: Button
+    private lateinit var btnDisconnect: Button
 
     // Views — admin invite
     private lateinit var cardAdmin: LinearLayout
@@ -174,7 +174,7 @@ class MainActivity : Activity() {
         tvPcStatus = findViewById(R.id.tvPcStatus)
         tvStatusMessage = findViewById(R.id.tvStatusMessage)
         btnWake = findViewById(R.id.btnWake)
-        btnShutdown = findViewById(R.id.btnShutdown)
+        btnDisconnect = findViewById(R.id.btnDisconnect)
 
         cardAdmin = findViewById(R.id.cardAdmin)
         etInviteName = findViewById(R.id.etInviteName)
@@ -207,7 +207,7 @@ class MainActivity : Activity() {
     private fun setupListeners() {
         btnRefresh.setOnClickListener { refreshStatus() }
         btnWake.setOnClickListener { connectFlow("uptime") }
-        btnShutdown.setOnClickListener { confirmShutdown() }
+        btnDisconnect.setOnClickListener { disconnectSsh() }
 
         btnCreateInvite.setOnClickListener { createInvite(etInviteName.text.toString().trim(), isAdmin = false) }
         btnAdminAccess.setOnClickListener { createInvite(etInviteName.text.toString().trim(), isAdmin = true) }
@@ -260,12 +260,25 @@ class MainActivity : Activity() {
     }
 
     private fun updatePrimaryButtonLabel() {
+        val connected = sshConnected || vpnStarted
+        btnWake.visibility = if (connected) View.GONE else View.VISIBLE
+        btnDisconnect.visibility = if (connected) View.VISIBLE else View.GONE
         btnWake.text = when {
             connectFlowInProgress -> "Connecting…"
-            lastPcOnline && vpnStarted -> "Connect SSH"
             lastPcOnline -> "Connect (VPN + SSH)"
             else -> "Wake & Connect"
         }
+    }
+
+    private fun disconnectSsh() {
+        stopVpnService()
+        sshConnected = false
+        wakeSentAtMs = null
+        updatePrimaryButtonLabel()
+        updateSshBindStatusLabel()
+        renderPcStatus(lastPcOnline, null)
+        showStatusMessage("Disconnected (PC stays on).")
+        appendTerminal("[vpn] Disconnected.\n")
     }
 
     private fun updateSshBindStatusLabel() {
@@ -408,7 +421,6 @@ class MainActivity : Activity() {
                     cardAdmin.visibility = if (status.admin) View.VISIBLE else View.GONE
                     renderPiStatus(status.seen)
                     renderPcStatus(status.pcOnline, status.pcSeen)
-                    btnShutdown.visibility = if (status.pcOnline || sshConnected) View.VISIBLE else View.GONE
                     updatePrimaryButtonLabel()
 
                     if (status.admin && !prefs.sshBound) {
@@ -562,7 +574,6 @@ class MainActivity : Activity() {
                         wakeSentAtMs = null
                         connectFlowInProgress = false
                         btnWake.isEnabled = true
-                        btnShutdown.visibility = View.VISIBLE
                         renderPcStatus(lastPcOnline, null)
                         updatePrimaryButtonLabel()
                         showStatusMessage("PC online — connected via SSH.")
@@ -616,7 +627,6 @@ class MainActivity : Activity() {
                     wakeSentAtMs = null
                     connectFlowInProgress = false
                     btnWake.isEnabled = true
-                    btnShutdown.visibility = View.VISIBLE
                     renderPcStatus(lastPcOnline, null)
                     updatePrimaryButtonLabel()
                     showStatusMessage("PC online — connected via SSH.")
@@ -878,7 +888,7 @@ class MainActivity : Activity() {
                     sshConnected = true
                     lastPcOnline = true
                     btnRunCmd.isEnabled = true
-                    btnShutdown.visibility = View.VISIBLE
+                    updatePrimaryButtonLabel()
                     renderPcStatus(lastPcOnline, null)
                     val sb = StringBuilder()
                     if (res.stdout.isNotEmpty()) {

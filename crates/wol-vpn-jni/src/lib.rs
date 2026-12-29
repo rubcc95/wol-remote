@@ -129,6 +129,29 @@ pub mod android_vpn {
     }
 
     #[no_mangle]
+    pub extern "system" fn Java_dev_wolremote_WolVpnService_nativeUpdateTimers(
+        env: JNIEnv,
+        _class: JClass,
+        ptr: jlong,
+    ) -> jbyteArray {
+        if ptr == 0 {
+            return std::ptr::null_mut();
+        }
+        let handle = unsafe { &*(ptr as *const Handle) };
+        let mut sess = match handle.session.lock() {
+            Ok(s) => s,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        match sess.update_timers() {
+            Some(bytes) => env
+                .byte_array_from_slice(&bytes)
+                .map(|a| a.into_raw())
+                .unwrap_or(std::ptr::null_mut()),
+            None => std::ptr::null_mut(),
+        }
+    }
+
+    #[no_mangle]
     pub extern "system" fn Java_dev_wolremote_WolVpnService_nativeDestroy(
         _env: JNIEnv,
         _class: JClass,
