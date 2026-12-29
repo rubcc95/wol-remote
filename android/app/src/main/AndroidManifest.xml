@@ -30,6 +30,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="wolremote"
+                    android:host="pair" />
+                <data
+                    android:scheme="wolremote"
                     android:host="vincular" />
             </intent-filter>
         </activity>
