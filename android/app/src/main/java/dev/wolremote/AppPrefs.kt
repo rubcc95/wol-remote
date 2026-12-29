@@ -12,13 +12,12 @@ class AppPrefs(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var workerUrl: String
-        get() = prefs.getString(KEY_WORKER_URL, DEFAULT_WORKER_URL)
+        get() = prefs.getString(KEY_WORKER_URL, "")
             ?.trim()
             ?.trimEnd('/')
-            ?.ifEmpty { DEFAULT_WORKER_URL }
-            ?: DEFAULT_WORKER_URL
+            ?: ""
         set(value) {
-            val clean = value.trim().trimEnd('/').ifEmpty { DEFAULT_WORKER_URL }
+            val clean = value.trim().trimEnd('/')
             prefs.edit().putString(KEY_WORKER_URL, clean).apply()
         }
 
@@ -162,7 +161,6 @@ class AppPrefs(context: Context) {
     companion object {
         private const val PREFS_NAME = "wol_remote_prefs"
 
-        const val DEFAULT_WORKER_URL = "https://wol.rubcc95.workers.dev"
         const val DEFAULT_WEB_URL = "https://rubcc95.github.io/wol-remote"
         const val DEFAULT_SSH_HOST = "10.10.0.1"
         const val DEFAULT_SSH_PORT = 22

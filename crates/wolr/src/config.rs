@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_WORKER_URL: &str = "https://wol.rubcc95.workers.dev";
 pub const DEFAULT_WEB_URL: &str = "https://rubcc95.github.io/wol-remote";
 pub const DEFAULT_SERVER_WG_IP: &str = "10.10.0.1";
 pub const DEFAULT_SSH_USER: &str = "hagans";
@@ -29,7 +28,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            worker_url: DEFAULT_WORKER_URL.to_string(),
+            worker_url: String::new(),
             token: None,
             admin: false,
             device_name: default_hostname(),
@@ -187,7 +186,7 @@ pub fn build_invite_links(worker_url: &str, code: &str) -> (String, String) {
     let enc_url = percent_encode(url);
     let enc_code = percent_encode(code);
     let deep_link = format!("wolremote://pair?url={enc_url}&code={enc_code}");
-    let web_url = format!("{DEFAULT_WEB_URL}/?worker={enc_url}#invite={enc_code}");
+    let web_url = format!("{DEFAULT_WEB_URL}/#worker={enc_url}&invite={enc_code}");
     (deep_link, web_url)
 }
 
@@ -197,7 +196,7 @@ pub fn build_admin_links(worker_url: &str, admin_token: &str) -> (String, String
     let enc_url = percent_encode(url);
     let enc_token = percent_encode(admin_token);
     let deep_link = format!("wolremote://pair?url={enc_url}&code={enc_token}&admin=1");
-    let web_url = format!("{DEFAULT_WEB_URL}/?worker={enc_url}#{enc_token}");
+    let web_url = format!("{DEFAULT_WEB_URL}/#worker={enc_url}&key={enc_token}");
     (deep_link, web_url)
 }
 
@@ -234,15 +233,34 @@ pub fn parse_pairing_input(input: &str) -> (Option<String>, String) {
                 }
             }
         }
-        let base_opt = query_worker.or_else(|| {
+        let mut frag_worker = None;
+        let mut frag_code = None;
+        if frag.contains('=') {
+            for pair in frag.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    match k {
+                        "worker" | "url" if !v.is_empty() => {
+                            frag_worker = Some(percent_decode(v).trim_end_matches('/').to_string());
+                        }
+                        "invite" | "invitar" | "key" | "token" | "code" | "codigo"
+                            if !v.is_empty() =>
+                        {
+                            frag_code = Some(percent_decode(v));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let base_opt = frag_worker.or(query_worker).or_else(|| {
             if path_part.trim().is_empty() || path_part.contains("github.io") {
                 None
             } else {
                 Some(path_part.trim_end_matches('/').to_string())
             }
         });
-        if let Some(cod) = frag.strip_prefix("invite=").or_else(|| frag.strip_prefix("invitar=")) {
-            return (base_opt, percent_decode(cod));
+        if let Some(cod) = frag_code {
+            return (base_opt, cod);
         }
         if !frag.trim().is_empty() {
             return (base_opt, percent_decode(frag.trim()));
@@ -338,7 +356,7 @@ mod tests {
         );
         assert_eq!(
             web,
-            "https://rubcc95.github.io/wol-remote/?worker=https%3A%2F%2Fwol.rubcc95.workers.dev#invite=tok99"
+            "https://rubcc95.github.io/wol-remote/#worker=https%3A%2F%2Fwol.rubcc95.workers.dev&invite=tok99"
         );
 
         let (adm_deep, adm_web) = build_admin_links("https://wol.rubcc95.workers.dev/", "master123");
@@ -348,7 +366,7 @@ mod tests {
         );
         assert_eq!(
             adm_web,
-            "https://rubcc95.github.io/wol-remote/?worker=https%3A%2F%2Fwol.rubcc95.workers.dev#master123"
+            "https://rubcc95.github.io/wol-remote/#worker=https%3A%2F%2Fwol.rubcc95.workers.dev&key=master123"
         );
     }
 }

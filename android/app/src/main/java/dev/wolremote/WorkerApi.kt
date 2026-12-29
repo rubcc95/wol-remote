@@ -160,7 +160,10 @@ object WorkerApi {
         bearerToken: String?,
         jsonBody: String?,
     ): String {
-        val base = workerUrl.trim().trimEnd('/').ifEmpty { AppPrefs.DEFAULT_WORKER_URL }
+        val base = workerUrl.trim().trimEnd('/')
+        if (base.isEmpty()) {
+            throw IllegalArgumentException("Missing Worker URL")
+        }
         val url = URL("$base$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method

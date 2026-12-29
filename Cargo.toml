@@ -1,8 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/wol-core",
-  "crates/wol-app",
   "crates/wolr",
   "crates/wol-vpn-jni",
 ]

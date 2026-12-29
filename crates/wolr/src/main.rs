@@ -33,7 +33,7 @@ const WAKE_TIMEOUT: Duration = Duration::from_secs(180);
     name = "wolr",
     version,
     about = "Lightweight CLI client for wol-remote (Vegadeo Remote)",
-    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr --login <KEY|LINK>      Pair as admin or device\n  wolr --invite [NAME]         Generate a one-time invite QR (admin only)\n  wolr --admin                 Show admin access QR and links\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
+    after_help = "Examples:\n  wolr                         Wake PC (if needed), configure SSH, and connect\n  wolr login <URL> <CODE>      Pair with Worker URL and code/key\n  wolr --login <LINK>          Pair with a full pairing link (or --url <URL>)\n  wolr --invite [NAME]         Generate a one-time invite QR (admin only)\n  wolr --admin                 Show admin access QR and links\n  wolr --wake                  Send Wake-on-LAN request\n  wolr --shutdown              Power off PC over SSH (shutdown -t 0)\n  wolr --conf [CODE]           Configure WireGuard and SSH\n  wolr --status                Show PC and Raspberry Pi status\n  wolr --logs [LIMIT]          Show recent audit logs (admin only)"
 )]
 struct Cli {
     /// Pair/log in with admin key, invite code, or link
@@ -78,12 +78,12 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Pair/log in with admin key, invite code, or link
+    /// Pair/log in with Worker URL and invite code, key, or link
     Login {
+        /// Worker URL (e.g. https://your-worker.workers.dev)
+        worker_url: String,
         /// Master key, invite code, or pairing link
-        input: String,
-        /// Optional Worker URL override
-        worker_url: Option<String>,
+        code: String,
     },
     /// Generate a one-time invite and render its QR in the terminal
     Invite {
@@ -154,8 +154,8 @@ fn run() -> Result<()> {
     }
 
     match cli.command {
-        Some(Commands::Login { input, worker_url }) => {
-            cmd_login(&mut cfg, &cfg_path, &input, worker_url.as_deref())
+        Some(Commands::Login { worker_url, code }) => {
+            cmd_login(&mut cfg, &cfg_path, &code, Some(worker_url.as_str()))
         }
         Some(Commands::Invite { name, admin }) => cmd_invite(&cfg, &name, admin),
         Some(Commands::Admin) => cmd_admin_access(&cfg),
@@ -199,7 +199,7 @@ fn info_kv(label: &str, value: &str) {
 
 fn require_token(cfg: &AppConfig) -> Result<String> {
     cfg.token.clone().ok_or_else(|| {
-        anyhow::anyhow!("not logged in. Run: wolr --login <KEY|LINK>")
+        anyhow::anyhow!("not logged in. Run: wolr login <WORKER_URL> <CODE>")
     })
 }
 
@@ -396,7 +396,10 @@ fn cmd_login(
         cfg.worker_url = url;
     }
     if let Some(url) = worker_url_override {
-        cfg.worker_url = url.trim_end_matches('/').to_string();
+        cfg.worker_url = url.trim().trim_end_matches('/').to_string();
+    }
+    if cfg.worker_url.trim().is_empty() {
+        bail!("missing Worker URL. Run: wolr login <WORKER_URL> <CODE>");
     }
 
     let sp = make_spinner("Validating credentials...");

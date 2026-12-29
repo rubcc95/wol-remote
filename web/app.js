@@ -1,13 +1,31 @@
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "key";
+const WORKER_STORAGE_KEY = "worker_url";
 const PI_WAIT_MS = 60_000;
 const PI_ONLINE_SEC = 90;
 
-const DEFAULT_WORKER_URL = "https://wol.rubcc95.workers.dev";
 const DEFAULT_WEB_URL = "https://rubcc95.github.io/wol-remote";
 
-const params = new URLSearchParams(location.search);
-const WORKER_URL = (params.get("worker") || DEFAULT_WORKER_URL).replace(/\/+$/, "");
+function getSavedWorkerUrl() {
+  return (localStorage.getItem(WORKER_STORAGE_KEY) || "").replace(/\/+$/, "");
+}
+
+function resolveWorkerUrlFromLocation() {
+  const params = new URLSearchParams(location.search);
+  let fromUrl = params.get("worker") || "";
+  if (!fromUrl && location.hash.length > 1) {
+    const hashParams = new URLSearchParams(location.hash.slice(1));
+    fromUrl = hashParams.get("worker") || "";
+  }
+  fromUrl = fromUrl.trim().replace(/\/+$/, "");
+  if (fromUrl) {
+    localStorage.setItem(WORKER_STORAGE_KEY, fromUrl);
+    return fromUrl;
+  }
+  return getSavedWorkerUrl();
+}
+
+let WORKER_URL = resolveWorkerUrlFromLocation();
 
 let wakeSentAt = null;
 let pollTimer;
@@ -23,6 +41,10 @@ function formatAgo(s) {
 }
 
 async function apiFetch(path, method = "GET", body = undefined) {
+  if (!WORKER_URL) {
+    showView("Missing ?worker= parameter. Open a full invite or admin link.");
+    throw new Error("missing worker url");
+  }
   const headers = { Authorization: `Bearer ${localStorage.getItem(STORAGE_KEY)}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const r = await fetch(`${WORKER_URL}${path}`, {
@@ -42,14 +64,23 @@ async function apiFetch(path, method = "GET", body = undefined) {
 }
 
 function showView(notice) {
-  const paired = localStorage.getItem(STORAGE_KEY) !== null;
+  const hasWorker = Boolean(WORKER_URL);
+  const paired = hasWorker && localStorage.getItem(STORAGE_KEY) !== null;
   $("panel").hidden = !paired;
-  $("pair-form").hidden = paired;
+  $("no-access").hidden = paired;
   if (!paired) {
     $("admin-actions").hidden = true;
     $("result").hidden = true;
   }
-  if (notice) $("pair-text").textContent = notice;
+  if (notice) {
+    $("pair-text").textContent = notice;
+  } else if (!hasWorker) {
+    $("pair-text").textContent =
+      "Access restricted. Open a full invite or admin link to pair this device.";
+  } else {
+    $("pair-text").textContent =
+      "This device is not paired. Open an invite or admin link.";
+  }
 }
 
 function renderPi(seen) {
@@ -161,7 +192,7 @@ async function createInvite() {
     const encUrl = encodeURIComponent(WORKER_URL);
     const encCode = encodeURIComponent(code);
     const deepLink = `wolremote://pair?url=${encUrl}&code=${encCode}`;
-    const webUrl = `${DEFAULT_WEB_URL}/?worker=${encUrl}#invite=${encCode}`;
+    const webUrl = `${DEFAULT_WEB_URL}/#worker=${encUrl}&invite=${encCode}`;
     showLinks(deepLink, webUrl, true);
   } catch (e) {
     if (e.message !== "unauthorized") $("message").textContent = "Failed to create invite.";
@@ -176,7 +207,7 @@ function showAdminAccess() {
   const encUrl = encodeURIComponent(WORKER_URL);
   const encToken = encodeURIComponent(token);
   const deepLink = `wolremote://pair?url=${encUrl}&code=${encToken}&admin=1`;
-  const webUrl = `${DEFAULT_WEB_URL}/?worker=${encUrl}#${encToken}`;
+  const webUrl = `${DEFAULT_WEB_URL}/#worker=${encUrl}&key=${encToken}`;
   showLinks(deepLink, webUrl, false);
   $("message").textContent = "Admin access link: do not share it with third parties.";
 }
@@ -208,6 +239,9 @@ function waitUntilVisible() {
 }
 
 async function redeemCode(code) {
+  if (!WORKER_URL) {
+    return { ok: false, invalid: false, missingWorker: true };
+  }
   const r = await fetch(`${WORKER_URL}/redeem`, {
     method: "POST",
     cache: "no-store",
@@ -228,28 +262,45 @@ async function redeemCode(code) {
 
 async function boot() {
   await waitUntilVisible();
+  WORKER_URL = resolveWorkerUrlFromLocation();
   const fragment = location.hash.slice(1).trim();
   if (location.hash) {
     history.replaceState(null, "", location.pathname + location.search);
   }
 
+  if (!WORKER_URL) {
+    showView("Access restricted. Open a full invite or admin link to pair this device.");
+    return;
+  }
+
   let justPaired = false;
-  if (fragment.startsWith("invite=") || fragment.startsWith("invitar=")) {
-    const code = decodeURIComponent(fragment.slice(fragment.indexOf("=") + 1));
-    if (code) {
-      const res = await redeemCode(code);
-      if (res.ok) {
-        justPaired = true;
-      } else if (localStorage.getItem(STORAGE_KEY) === null) {
-        showView(
-          res.invalid
-            ? "This invite code has already been used or is invalid."
-            : "Failed to redeem invite code. Please try again.",
-        );
-        return;
-      }
+  const hashParams = new URLSearchParams(fragment);
+  const inviteCode = hashParams.get("invite") || hashParams.get("invitar");
+  const keyToken = hashParams.get("key") || hashParams.get("token");
+  if (inviteCode) {
+    const res = await redeemCode(inviteCode);
+    if (res.ok) {
+      justPaired = true;
+    } else if (localStorage.getItem(STORAGE_KEY) === null) {
+      showView(
+        res.invalid
+          ? "This invite code has already been used or is invalid."
+          : "Failed to redeem invite code. Please try again.",
+      );
+      return;
     }
-  } else if (fragment) {
+  } else if (keyToken) {
+    const res = await redeemCode(keyToken);
+    if (res.ok) {
+      justPaired = true;
+    } else if (res.invalid) {
+      localStorage.setItem(STORAGE_KEY, keyToken);
+      justPaired = true;
+    } else if (localStorage.getItem(STORAGE_KEY) === null) {
+      showView("Unable to connect to Worker. Please try again.");
+      return;
+    }
+  } else if (fragment && !hashParams.has("worker")) {
     const raw = decodeURIComponent(fragment);
     const res = await redeemCode(raw);
     if (res.ok) {
@@ -286,18 +337,6 @@ $("btn-copy-deeplink").addEventListener("click", () =>
 $("btn-copy-web").addEventListener("click", () =>
   copyField("result-web", "btn-copy-web", "Copy web URL"),
 );
-$("pair-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const raw = $("key-input").value.trim();
-  $("key-input").value = "";
-  if (!raw) return;
-  const res = await redeemCode(raw);
-  if (!res.ok && res.invalid) {
-    localStorage.setItem(STORAGE_KEY, raw);
-  }
-  showView();
-  refresh();
-});
 document.addEventListener("visibilitychange", refresh);
 window.addEventListener("hashchange", boot);
 boot();

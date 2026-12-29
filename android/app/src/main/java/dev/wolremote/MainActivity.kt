@@ -44,11 +44,8 @@ class MainActivity : Activity() {
     private lateinit var sectionLogin: LinearLayout
     private lateinit var sectionPanel: LinearLayout
 
-    // Views — login
+    // Views — no-access / pairing status
     private lateinit var tvLoginMessage: TextView
-    private lateinit var etWorkerUrl: EditText
-    private lateinit var etLoginInput: EditText
-    private lateinit var btnLogin: Button
 
     // Views — status and main actions
     private lateinit var btnRefresh: Button
@@ -164,9 +161,6 @@ class MainActivity : Activity() {
         sectionPanel = findViewById(R.id.sectionPanel)
 
         tvLoginMessage = findViewById(R.id.tvLoginMessage)
-        etWorkerUrl = findViewById(R.id.etWorkerUrl)
-        etLoginInput = findViewById(R.id.etLoginInput)
-        btnLogin = findViewById(R.id.btnLogin)
 
         btnRefresh = findViewById(R.id.btnRefresh)
         dotPi = findViewById(R.id.dotPi)
@@ -204,16 +198,6 @@ class MainActivity : Activity() {
     }
 
     private fun setupListeners() {
-        btnLogin.setOnClickListener { submitLogin() }
-        etLoginInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_DONE) {
-                submitLogin()
-                true
-            } else {
-                false
-            }
-        }
-
         btnLogout.setOnClickListener { confirmLogout() }
         btnRefresh.setOnClickListener { refreshStatus() }
         btnWake.setOnClickListener { connectFlow("uptime") }
@@ -264,7 +248,6 @@ class MainActivity : Activity() {
     }
 
     private fun loadPrefsIntoFields() {
-        etWorkerUrl.setText(prefs.workerUrl)
         updateSshBindStatusLabel()
         updatePrimaryButtonLabel()
     }
@@ -305,48 +288,31 @@ class MainActivity : Activity() {
             return
         }
         intent.data = null
-        if (!parsed.workerUrl.isNullOrBlank()) {
-            prefs.workerUrl = parsed.workerUrl
-            etWorkerUrl.setText(prefs.workerUrl)
-        }
-        redeemOrUseToken(parsed)
-    }
-
-    private fun submitLogin() {
-        val workerInput = etWorkerUrl.text.toString().trim()
-        val raw = etLoginInput.text.toString().trim()
-        if (raw.isEmpty()) {
-            tvLoginMessage.text = "Enter an invite code, link, or key."
+        val url = parsed.workerUrl?.trim().orEmpty()
+        if (url.isEmpty()) {
+            tvLoginMessage.text = "El enlace no incluye la URL del Worker."
+            toast("Missing Worker URL in link")
             return
         }
-        if (workerInput.isNotEmpty()) {
-            prefs.workerUrl = workerInput
-        }
-        val parsed = PairingParser.parse(raw) ?: run {
-            tvLoginMessage.text = "Could not parse link or code."
-            return
-        }
-        if (!parsed.workerUrl.isNullOrBlank()) {
-            prefs.workerUrl = parsed.workerUrl
-            etWorkerUrl.setText(prefs.workerUrl)
-        }
+        prefs.workerUrl = url
         redeemOrUseToken(parsed)
     }
 
     private fun redeemOrUseToken(parsed: PairingParser.PairingInput) {
         val workerUrl = prefs.workerUrl
-        btnLogin.isEnabled = false
-        tvLoginMessage.text = "Pairing…"
+        if (workerUrl.isBlank()) {
+            tvLoginMessage.text = "Falta la URL del Worker."
+            return
+        }
+        tvLoginMessage.text = "Vinculando…"
 
         executor.execute {
             val result = WorkerApi.redeemInvite(workerUrl, parsed.codeOrKey)
             runOnUi {
-                btnLogin.isEnabled = true
                 when (result) {
                     is WorkerApi.RedeemResult.Success -> {
                         prefs.token = result.token
                         prefs.admin = result.admin
-                        etLoginInput.setText("")
                         renderScreen()
                         showStatusMessage("Device paired.")
                         refreshStatus()
@@ -359,7 +325,6 @@ class MainActivity : Activity() {
                         } else {
                             // May be the master admin key or an existing permanent token.
                             prefs.token = parsed.codeOrKey
-                            etLoginInput.setText("")
                             renderScreen()
                             refreshStatus()
                         }

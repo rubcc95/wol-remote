@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vegadeo Remote</string>
-    <string name="login_subtitle">Pega un código de invitación, URL web (#invitar=…), deep link o la clave maestra de administrador.</string>
-    <string name="login_worker_label">Worker URL</string>
-    <string name="login_worker_hint">https://wol.rubcc95.workers.dev</string>
-    <string name="login_input_label">Código, enlace o clave</string>
-    <string name="login_input_hint">wolremote://… · #invitar=… · clave</string>
-    <string name="login_button">Vincular</string>
+    <string name="login_subtitle">Sin acceso. Abre un enlace de invitación o de administrador (deep link) para vincular este dispositivo.</string>
     <string name="action_refresh">Actualizar</string>
     <string name="action_logout">Salir</string>
     <string name="action_wake">Encender</string>

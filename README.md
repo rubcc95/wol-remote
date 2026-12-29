@@ -74,8 +74,6 @@ curl -fsSL https://raw.githubusercontent.com/rubcc95/wol-remote/main/scripts/ins
 ## Repository layout
 
 - `crates/wolr/`: lightweight Rust CLI (`wolr`) for Linux and Windows.
-- `crates/wol-core/`: shared core library (config, HTTP client, WG/SSH keys, tunnel).
-- `crates/wol-app/`: original Rune app (preserved).
 - `android/`: minimal Kotlin Android app (Views/XML, ZXing QR, JSch SSH).
 - `web/`: static PWA deployed to GitHub Pages.
 - `worker/`: Cloudflare Workers REST API + D1 migrations.
@@ -105,7 +103,7 @@ journalctl -u wol
 ```
 
 ```bash
-cargo test -p wolr -p wol-core
+cargo test -p wolr
 cd pi && python3 -m unittest
 cd worker && bun run check
 ```
